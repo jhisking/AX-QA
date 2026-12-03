@@ -71,7 +71,7 @@ def require_project(project_id: int, perm: str = "project.read") -> dict:
 _OWNED_TABLES = {
     "tool_integrations", "environments", "test_suites", "requirements", "test_runs", "defects",
     "evidence", "jobs", "reports", "ai_datasets", "ai_evaluations", "quality_policies", "findings",
-    "ai_suggestions", "quality_snapshots", "quality_plans",
+    "ai_suggestions", "quality_snapshots", "quality_plans", "ui_screens", "business_flows", "test_checklists",
 }
 
 

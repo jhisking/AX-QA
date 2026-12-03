@@ -141,6 +141,18 @@ def update_project(pid: int):
             if "policy.approve" not in rbac.project_permissions(current_user()["id"], pid):
                 raise ApiError(403, "FORBIDDEN", "법적 보존(legal hold) 설정은 승인 권한이 필요합니다.")
             merged["legal_hold"] = bool(settings["legal_hold"])
+        if "trace_masking" in settings:
+            if not bool(settings["trace_masking"]) and "policy.approve" not in rbac.project_permissions(current_user()["id"], pid):
+                raise ApiError(403, "FORBIDDEN", "트레이스 원문 저장(마스킹 해제)은 승인 권한이 필요합니다.")
+            merged["trace_masking"] = bool(settings["trace_masking"])
+        if "trace_retention_days" in settings:
+            try:
+                days = int(settings["trace_retention_days"])
+            except (TypeError, ValueError):
+                days = 0
+            if not 1 <= days <= 3650:
+                raise ApiError(400, "VALIDATION_FAILED", "trace_retention_days 는 1~3650 이어야 합니다.")
+            merged["trace_retention_days"] = days
         data["settings_json"] = merged
     data["updated_at"] = db.utcnow()
     db.update("projects", pid, data)

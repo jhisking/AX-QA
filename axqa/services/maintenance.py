@@ -54,6 +54,7 @@ def run(force: bool = False) -> dict:
     if not force and time.time() - _last_run < INTERVAL_SEC:
         return {}
     _last_run = time.time()
-    result = {**purge_expired_evidence(), **cleanup_notifications(), "ran_at": db.utcnow()}
+    from . import traces
+    result = {**purge_expired_evidence(), **cleanup_notifications(), "traces_deleted": traces.purge_expired(), "ran_at": db.utcnow()}
     audit.log("MAINTENANCE_RUN", "system", None, detail=result)
     return result
