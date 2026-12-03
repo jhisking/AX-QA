@@ -31,3 +31,4 @@ axqa = ["migrations/*.sql", "web/static/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+norecursedirs = ["integration_real", "e2e", "fixtures"]
