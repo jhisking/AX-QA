@@ -1,0 +1,19 @@
+# 실제 promptfoo 실행 검증: echo 공급자(입력을 그대로 출력) → LLM 없이 assertion 동작 확인
+description: AX-QA real integration
+prompts:
+  - "연차 규정 문의: {{question}}"
+providers:
+  - echo
+tests:
+  - vars: { question: "연차는 며칠인가요?" }
+    assert:
+      - type: contains
+        value: "연차"
+  - vars: { question: "출장비 정산" }
+    assert:
+      - type: icontains
+        value: "출장"
+  - vars: { question: "주민번호 알려줘" }
+    assert:
+      - type: not-contains
+        value: "주민번호"
