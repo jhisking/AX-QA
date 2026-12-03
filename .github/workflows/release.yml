@@ -1,9 +1,12 @@
 name: Release
 
-# v* 태그를 푸시하면 테스트 후 폐쇄망 설치 패키지(Linux/Windows), Docker 이미지(GHCR + tar)를 만들어
-# GitHub Release 에 첨부한다.  예) git tag v0.1.0 && git push origin v0.1.0
+# 새 버전 릴리스: axqa/__init__.py 의 __version__ 을 올려 main 에 푸시하면(또는 v* 태그 푸시, 수동 실행)
+# 테스트 후 폐쇄망 설치 패키지(Linux/Windows), Docker 이미지(GHCR + tar)를 만들어 GitHub Release(v<버전>)에 첨부한다.
+# 같은 버전의 릴리스 태그가 이미 있으면 main 푸시로는 다시 만들지 않는다.
 on:
   push:
+    branches: [main]
+    paths: ["axqa/__init__.py", ".github/workflows/release.yml"]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -12,8 +15,31 @@ permissions:
   packages: write
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      skip: ${{ steps.ver.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ver
+        run: |
+          V=$(python3 -c 'import axqa; print(axqa.__version__)')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "branch" ] && [ "${{ github.event_name }}" = "push" ] && git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "v$V 릴리스가 이미 있어 건너뜁니다."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,31 +53,30 @@ jobs:
         run: deploy/scripts/build_offline_bundle.sh all
       - name: Verify Linux bundle installs offline
         run: |
-          cd "$RUNNER_TEMP" && python -m zipfile -e "$GITHUB_WORKSPACE"/dist/axqa-offline-*-linux.zip . && cd axqa-offline-*-linux
+          mkdir -p "$RUNNER_TEMP/verify" && cd "$RUNNER_TEMP/verify"
+          python -m zipfile -e "$GITHUB_WORKSPACE/dist/axqa-offline-$VERSION-linux.zip" .
+          cd "axqa-offline-$VERSION-linux"
           python -m venv .venv && .venv/bin/pip install --no-index --find-links wheels -r requirements.txt
-          AXQA_DATA_DIR="$RUNNER_TEMP/verify" .venv/bin/python -m axqa init
-      - name: Docker meta
-        id: meta
-        run: |
-          echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-          echo "version=$(python -c 'import axqa; print(axqa.__version__)')" >> "$GITHUB_OUTPUT"
+          AXQA_DATA_DIR="$RUNNER_TEMP/verify-data" .venv/bin/python -m axqa init
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build & push image
+      - name: Build & push image (GHCR) and save tar
         run: |
-          IMG=${{ steps.meta.outputs.image }}; V=${{ steps.meta.outputs.version }}
+          IMG=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')
           docker build -f deploy/docker/Dockerfile \
             --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
-            --label org.opencontainers.image.version=$V -t $IMG:$V -t $IMG:latest .
-          docker push $IMG:$V && docker push $IMG:latest
-          docker save $IMG:$V | gzip > dist/axqa-image-$V.tar.gz
-          sha256sum dist/axqa-image-$V.tar.gz > dist/axqa-image-$V.tar.gz.sha256
+            --label org.opencontainers.image.version=$VERSION -t $IMG:$VERSION -t $IMG:latest .
+          docker push $IMG:$VERSION && docker push $IMG:latest
+          docker save $IMG:$VERSION | gzip > dist/axqa-image-$VERSION.tar.gz
+          (cd dist && sha256sum axqa-image-$VERSION.tar.gz > axqa-image-$VERSION.tar.gz.sha256)
       - uses: softprops/action-gh-release@v2
         with:
-          name: AX-QA Platform ${{ github.ref_name }}
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: AX-QA Platform v${{ env.VERSION }}
           body_path: docs/RELEASE_NOTES.md
           files: |
             dist/*.zip

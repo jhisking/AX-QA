@@ -27,7 +27,7 @@ build() {
   (cd "$out/wheels" && ls > ../WHEELS.txt)
   find "$out" -name "__pycache__" -prune -exec rm -rf {} +
   (cd dist && rm -f "$name.zip" && python3 -m zipfile -c "$name.zip" "$name")
-  sha256sum "dist/$name.zip" > "dist/$name.zip.sha256"
+  (cd dist && sha256sum "$name.zip" > "$name.zip.sha256")
   echo "생성: dist/$name.zip"
 }
 
