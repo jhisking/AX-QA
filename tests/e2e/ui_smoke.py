@@ -13,6 +13,13 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+SIGNUP_HTML = """<html><head><title>회원 가입</title></head><body><form>
+<label for="nm">성명</label><input id="nm" name="user_name" required maxlength="20" minlength="2">
+<label for="em">이메일</label><input type="email" id="em" name="email" required>
+<input type="number" id="age" name="age" min="0" max="120" aria-label="나이">
+<select id="dept" name="dept" required aria-label="부서"><option value="">선택</option><option>품질</option><option>개발</option></select>
+<input type="date" name="start_date" aria-label="시작일"><input type="date" name="end_date" aria-label="종료일">
+<button type="submit" id="btnSave">저장</button></form><table id="list"><tr><th>번호</th><th>성명</th></tr></table></body></html>"""
 sys.path.insert(0, str(ROOT))
 from axqa.security import totp  # noqa: E402
 
@@ -99,7 +106,8 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         page.wait_for_selector("text=다운로드", timeout=30000)
         shot("07-reports")
 
-        routes = ["dashboard", "overview", "project", "project/members", "project/ci", "quality-plans", "policy", "requirements", "requirements/trace",
+        routes = ["dashboard", "overview", "project", "project/members", "project/ci", "quality-plans", "policy", "design", "flows",
+                  "checklists", "traces", "requirements", "requirements/trace",
                   "tests", "runs", "ai-datasets", "ai-evaluations", "copilot", "checks/code", "checks/performance",
                   "checks/security", "checks/data", "defects", "integrations", "jobs", "evidence", "audit",
                   "admin/users", "admin/system", "admin/audit", "notifications"]
@@ -147,6 +155,122 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         page.click(".modal footer .btn.primary")
         page.wait_for_selector("text=http://chat.internal/hooks/e2e")
         page.wait_for_selector("text=보존 기간이 지나도")
+
+        # ---- 화면 설계: HTML 스캔 → 화면 생성 → 항목 편집·와이어프레임 → 단위테스트 체크리스트 → 결과 → 엑셀 ----
+        page.goto(f"{base}/#/design")
+        page.click("#scan")
+        page.fill("[name=html]", SIGNUP_HTML)
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector(".modal h3:has-text('스캔 결과')")
+        page.fill("[name=name]", "회원 가입")
+        page.fill("[name=url]", "/join")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("#els tbody tr[data-i]")
+        page.wait_for_selector("#wire >> text=성명")
+        page.click("#add")
+        page.locator("#els tbody tr[data-i]").last.locator("[data-f=label]").fill("연락처")
+        page.locator("#els tbody tr[data-i]").last.locator("[data-f=element_type]").select_option("PHONE")
+        page.locator("#els tbody tr[data-i]").last.locator("[data-f=required]").check()
+        page.wait_for_selector("#wire >> text=연락처")
+        page.click("#save")
+        page.wait_for_selector("text=저장했습니다(모델 v2)")
+        page.wait_for_selector("#els tbody tr[data-i]")
+        shot("11-screen-design")
+        page.click("#gen")
+        page.wait_for_selector("#items table")
+        assert page.locator("#items tbody tr").count() > 40
+        page.wait_for_selector("text=/연락처\\(item_\\d+\\)/ >> nth=0")
+        first = page.locator("[data-result]").first
+        first.select_option("PASS")
+        page.wait_for_selector(".kpi:has-text('통과') strong:text-is('1')")
+        page.select_option("#fr", "PASS")
+        page.wait_for_function("document.querySelectorAll('#items tbody tr').length === 1")
+        page.select_option("#fr", "")
+        with page.expect_download() as dl:
+            page.click("a:has-text('엑셀 산출물')")
+        path = dl.value.path()
+        from openpyxl import load_workbook
+        with open(path, "rb") as fh:
+            wb = load_workbook(fh)
+        assert wb.sheetnames[:4] == ["표지", "요약", "개정이력", "체크리스트"], wb.sheetnames
+        assert dl.value.suggested_filename.endswith("_v1.xlsx")
+        shot("12-unit-checklist")
+
+        # ---- 업무 흐름: 단계 추가·연결·레인 이동(끌기) → 저장 → 통합테스트 체크리스트 ----
+        page.goto(f"{base}/#/flows")
+        page.click("#new")
+        page.fill("[name=name]", "회원 가입 승인")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("svg.flow-svg g.node")
+
+        def add(kind, label):
+            page.click(f"[data-add={kind}]")
+            page.fill("#p-label", label)
+
+        add("TASK", "가입 신청")
+        add("DECISION", "관리자 검토")
+        add("END", "반려")
+        node = lambda text: page.locator("svg.flow-svg g.node", has_text=text).first  # noqa: E731
+        page.click("#connect")
+        for a, b in (("시작", "가입 신청"), ("가입 신청", "관리자 검토"), ("관리자 검토", "종료")):
+            node(a).click()
+            node(b).click()
+            if a == "관리자 검토":
+                page.fill("#p-elabel", "승인")
+        node("관리자 검토").click()
+        node("반려").click()
+        page.fill("#p-elabel", "반려")
+        page.click("#connect")
+        # 판단 단계를 두 번째 레인(담당자)으로 끌어 옮기기
+        box = node("관리자 검토").bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] / 2 + 20, box["y"] + box["height"] / 2 + 150, steps=8)
+        page.mouse.up()
+        node("관리자 검토").click()
+        lane = page.locator("#p-lane").input_value()
+        assert lane == "L2", lane
+        page.click("#save")
+        page.wait_for_selector("text=저장했습니다")
+        page.click("#validate")
+        page.wait_for_selector(".modal h3:has-text('경로 2개')")
+        page.wait_for_selector(".modal >> text=가입 신청 → 관리자 검토(승인) → 종료")
+        page.click(".modal footer .btn.primary")
+        with page.expect_download() as dl:
+            page.click("#png")
+        assert dl.value.suggested_filename.endswith(".png")
+        page.eval_on_selector("#scroll", "e => { e.scrollLeft = 0; }")  # 클릭 시 Playwright 가 옮긴 스크롤 되돌리기
+        shot("13-business-flow")
+        page.click("#gen")
+        page.wait_for_selector("#items table")
+        page.wait_for_selector("#items >> text=시나리오(정상 흐름)")
+        page.wait_for_selector("#items >> text=업무 이관")
+        shot("14-integration-checklist")
+        page.click("#totc")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("text=새로")
+
+        # ---- LLM 트레이스(LangSmith 대체): API 로 적재 → 목록·트리·평가 ----
+        csrf = page.request.get(f"{base}/api/v1/auth/me").json()["csrf_token"]
+        pid = int(page.locator("#project-picker").input_value())
+        runs = [{"id": "r1", "trace_id": "tr-e2e", "name": "rag-pipeline", "run_type": "chain", "start_time": "2026-12-04T00:00:00Z",
+                 "end_time": "2026-12-04T00:00:01.5Z", "inputs": {"q": "연차는?"}, "outputs": {"output": "15일"}},
+                {"id": "r2", "trace_id": "tr-e2e", "parent_run_id": "r1", "name": "answer", "run_type": "llm", "start_time": "2026-12-04T00:00:00.2Z",
+                 "end_time": "2026-12-04T00:00:01.5Z", "usage": {"prompt_tokens": 80, "completion_tokens": 12}, "model": "exaone"}]
+        r = page.request.post(f"{base}/api/v1/projects/{pid}/traces", data={"runs": runs}, headers={"X-CSRF-Token": csrf})
+        assert r.status == 202, r.text()
+        page.goto(f"{base}/#/traces")
+        page.select_option("#f-hours", "")
+        page.click("#f-apply")
+        page.click("a:has-text('rag-pipeline')")
+        page.wait_for_selector(".run-item:has-text('answer')")
+        page.click(".run-item:has-text('answer')")
+        page.wait_for_selector("#run >> text=입력 80 · 출력 12")
+        page.click("#fb")
+        page.fill("[name=comment]", "정확함")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("text=정확함")
+        shot("15-traces")
 
         # 시스템 관리: 보안 정책 저장, 유지보수 실행, 카드 표시
         page.goto(f"{base}/#/admin/system")

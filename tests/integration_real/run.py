@@ -378,6 +378,64 @@ class Suite:
         usage = self.c.get("/system/llm/usage")
         return f"{t['message']}, 위험 점검 제안 #{s['id']}(토큰 {s['tokens_in']}/{s['tokens_out']}), 사용량 {usage[0]['calls']}건"
 
+    def builtin_trace(self):
+        """LangSmith 대체: tools/axqa_trace.py SDK → 프로젝트 API 토큰으로 실제 HTTP 전송 → 트리·요약 지표."""
+        import importlib.util
+        tok = self.c.post(f"/projects/{self.pid}/api-tokens", {"name": "trace-sdk", "expires_days": 1})["token"]
+        spec = importlib.util.spec_from_file_location("axqa_trace", ROOT / "tools" / "axqa_trace.py")
+        sdk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdk)
+        tracer = sdk.Tracer(self.a.base, token=tok, project_id=self.pid, flush_interval=0.2)
+
+        @tracer.traceable(run_type="retriever")
+        def search(q):
+            return ["doc-1"]
+
+        @tracer.traceable(run_type="llm")
+        def answer(q, docs):
+            tracer.set_usage(prompt_tokens=40, completion_tokens=8, model="local")
+            if q == "boom":
+                raise RuntimeError("timeout")
+            return "ok"
+
+        @tracer.traceable(name="pipeline")
+        def pipeline(q):
+            return answer(q, search(q))
+        for q in ("a", "b", "boom"):
+            try:
+                pipeline(q)
+            except RuntimeError:
+                pass
+        tracer.close()
+        assert tracer.sent == 9 and tracer.dropped == 0, (tracer.sent, tracer.dropped)
+        rows = self.c.get(f"/projects/{self.pid}/traces")
+        assert len(rows) == 3 and sum(r["status"] == "ERROR" for r in rows) == 1, rows
+        s = self.c.post(f"/projects/{self.pid}/traces/summarize", {"hours": 1})
+        ms = {m["metric_code"]: m["value"] for m in s["measurements"]}
+        assert round(ms["AI_ERROR_RATE"], 2) == round(200 / 9, 2)  # 예외가 난 llm run 과 이를 감싼 pipeline run and ms["AI_TOKENS_PER_QUERY"] == 48, ms
+        return f"SDK → 토큰 인증 전송 {tracer.sent} run, 트레이스 3건(오류 1), 지표 {sorted(ms)}"
+
+    def design_checklists(self):
+        """화면 HTML 스캔 → 단위 체크리스트, 업무 흐름 → 통합 체크리스트, 엑셀 산출물 다운로드."""
+        html_src = (ROOT / "tests" / "integration_real" / "workspaces" / "signup.html").read_text(encoding="utf-8")
+        scan = self.c.post(f"/projects/{self.pid}/ui-screens/scan", {"html": html_src})
+        scr = self.c.post(f"/projects/{self.pid}/ui-screens", {"name": "회원 가입", "elements": scan["elements"]})
+        unit = self.c.post(f"/ui-screens/{scr['id']}/checklists")
+        flow = self.c.post(f"/projects/{self.pid}/business-flows", {"name": "가입 승인", "diagram": {
+            "lanes": [{"id": "A", "name": "신청자"}, {"id": "B", "name": "관리자"}],
+            "nodes": [{"id": "s", "type": "START", "lane": "A"}, {"id": "t", "type": "SCREEN", "label": "가입 신청", "lane": "A", "screen_id": scr["id"]},
+                      {"id": "d", "type": "DECISION", "label": "검토", "lane": "B"}, {"id": "e1", "type": "END", "label": "가입 완료", "lane": "B"},
+                      {"id": "e2", "type": "END", "label": "반려", "lane": "B"}],
+            "edges": [{"from": "s", "to": "t"}, {"from": "t", "to": "d"}, {"from": "d", "to": "e1", "label": "승인"}, {"from": "d", "to": "e2", "label": "반려"}]}})
+        integ = self.c.post(f"/business-flows/{flow['id']}/checklists")
+        sizes = []
+        for path in (f"/checklists/{unit['id']}/export", f"/checklists/{integ['id']}/export", f"/projects/{self.pid}/ui-screens/export",
+                     f"/projects/{self.pid}/business-flows/export"):
+            data = self.c.get(path, raw=True)
+            assert data[:2] == b"PK", path
+            sizes.append(len(data))
+        return f"단위 {unit['stats']['total']}항목 · 통합 {integ['stats']['total']}항목, 엑셀 산출물 4종 {sizes}"
+
     def mfa(self):
         setup = self.c.post("/auth/mfa/setup")
         self.c.post("/auth/mfa/enable", {"code": totp.now_code(setup["secret"])})
@@ -438,6 +496,8 @@ def main() -> int:
         ("webhook", "프로젝트 Webhook 발송", s.webhook, bool(a.mailpit)),
         ("ldap", "OpenLDAP 디렉터리 로그인", s.ldap, bool(a.ldap)),
         ("ollama", "Ollama 로컬 LLM → Copilot 위험 점검·사용량", s.ollama, bool(a.ollama)),
+        ("trace", "내장 트레이스 SDK(LangSmith 대체) → 수집·지표", s.builtin_trace, True),
+        ("design", "화면 스캔·업무 흐름 → 단위/통합 체크리스트·엑셀 산출물", s.design_checklists, True),
         ("mfa", "관리자 OTP 2단계 인증", s.mfa, True),
         ("final", "종합 점수·DOCX 보고서·감사 무결성", s.final_score, True),
     ]

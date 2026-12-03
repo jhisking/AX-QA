@@ -4,7 +4,7 @@
 
 ## 절대 규칙
 1. 명세의 기능을 임의로 생략하거나 목업으로 대체하지 않는다. 구현하지 않은 기능은 화면에서 활성화하지 않고 [추적표](docs/requirements/traceability.md)에 `미구현`으로 남긴다.
-2. 외부 도구 기능을 재개발하지 않는다. 공식 CLI·API·결과 파일 연계를 우선한다.
+2. 외부 도구 기능을 재개발하지 않는다. 공식 CLI·API·결과 파일 연계를 우선한다. 예외: 무료·폐쇄망 대안이 없는 유료 상용 도구(Tosca, LangSmith)의 핵심 기능은 [ADR-0007](docs/decisions/ADR-0007-builtin-test-design-and-tracing.md) 범위에서 자체 구현한다.
 3. 연결되지 않은 도구, 실행되지 않은 테스트를 성공으로 표시하지 않는다(`NOT_CONFIGURED`, `NOT_RUN`, `N/A`, `HOLD`).
 4. AI 결과는 `ai_suggestions`(PROPOSED)로만 저장한다. 결함 종료·심각도 확정·배포 승인을 AI 가 하지 않는다.
 5. 점수는 산식·분자·분모·출처·시각·도구 버전·평가셋 버전과 함께 저장한다(`measurements`).

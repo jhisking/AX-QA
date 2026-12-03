@@ -268,8 +268,8 @@ def create_flow(pid: int):
         raise ApiError(409, "DUPLICATE", f"흐름 ID {data['flow_code']} 가 이미 있습니다.")
     diagram = flow_rules.normalize(_diagram(raw)) if raw is not None else {
         "lanes": [{"id": "L1", "name": "사용자"}, {"id": "L2", "name": "담당자"}, {"id": "L3", "name": "시스템"}],
-        "nodes": [{"id": "n1", "type": "START", "label": "시작", "lane": "L1", "x": 60, "y": 60},
-                  {"id": "n2", "type": "END", "label": "종료", "lane": "L1", "x": 560, "y": 60}], "edges": []}
+        "nodes": [{"id": "n1", "type": "START", "label": "시작", "lane": "L1", "x": 140, "y": 55},
+                  {"id": "n2", "type": "END", "label": "종료", "lane": "L1", "x": 900, "y": 55}], "edges": []}
     now = db.utcnow()
     fid = db.insert("business_flows", {**{k: v for k, v in data.items() if v is not None}, "project_id": pid,
                                        "diagram_json": json.dumps(flow_rules.normalize(diagram), ensure_ascii=False),

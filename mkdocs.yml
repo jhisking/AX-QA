@@ -18,6 +18,7 @@ markdown_extensions:
 nav:
   - 홈: index.md
   - 사용자 매뉴얼: user-guide.md
+  - 테스트 설계(체크리스트 생성 규칙): design/test-design.md
   - 개발환경 스펙: development/dev-environment.md
   - 운영:
       - 설치: operations/installation.md
@@ -53,6 +54,7 @@ nav:
       - ADR-0004 화면: decisions/ADR-0004-frontend.md
       - ADR-0005 점수: decisions/ADR-0005-scoring.md
       - ADR-0006 인증·알림 채널: decisions/ADR-0006-auth-notification-channels.md
+      - ADR-0007 유료 도구 대체 기능: decisions/ADR-0007-builtin-test-design-and-tracing.md
   - 검증:
       - 요구사항 추적표: requirements/traceability.md
       - 테스트 전략: test/test-strategy.md

@@ -1,0 +1,11 @@
+<html><head><title>회원 가입</title></head><body><form action="/done" method="get">
+<label for="nm">성명</label><input id="nm" name="user_name" required maxlength="20" minlength="2">
+<label for="em">이메일</label><input type="email" id="em" name="email" required>
+<input type="number" id="age" name="age" min="0" max="120" aria-label="나이">
+<select id="dept" name="dept" required aria-label="부서"><option value="">선택</option><option value="QA">품질</option><option value="DEV">개발</option></select>
+<label><input type="radio" name="gender" value="M">남</label><label><input type="radio" name="gender" value="F">여</label>
+<input type="date" id="sd" name="start_date" aria-label="시작일"><input type="date" id="ed" name="end_date" aria-label="종료일">
+<input type="file" id="att" name="att" accept=".pdf,.hwp">
+<textarea id="memo" name="memo" maxlength="500" placeholder="메모"></textarea>
+<button type="submit" id="btnSave">저장</button><button type="button" id="btnCancel">취소</button>
+</form><table id="list"><tr><th>번호</th><th>성명</th></tr></table></body></html>

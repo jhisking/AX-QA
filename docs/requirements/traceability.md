@@ -1,4 +1,4 @@
-# 요구사항 추적표 (v0.3.0)
+# 요구사항 추적표 (v0.4.0)
 
 명세 [`AX-QA-PLATFORM-SPEC.md`](../AX-QA-PLATFORM-SPEC.md) 요구사항 → 구현 위치 → 검증(자동 테스트) → 상태.
 상태: **구현**(자동 테스트로 검증) · **부분**(일부만 구현, 비고 참고) · **미구현**(후속, 화면에 활성화하지 않음).
@@ -61,7 +61,7 @@
 
 | 절 | 측정 | 도구 | 상태 |
 |---|---|---|---|
-| 6.1/6.2 | 기능·화면·API | Playwright, JUnit(범용), Tosca(JUnit) | 구현 |
+| 6.1/6.2 | 기능·화면·API | Playwright, JUnit(범용), Tosca(JUnit), 자체 테스트 설계(단위/통합 체크리스트) | 구현 |
 | 6.3 | 코드 품질·커버리지·중복·Quality Gate | SonarQube | 구현 |
 | 6.4 | P50~P99·오류율·처리량·check | k6 | 구현 |
 | 6.5 | 데이터 검증 | Great Expectations | 구현 |
@@ -123,6 +123,27 @@
 | 15 | 종합 품질 보고서 | test_full_quality_flow (4개 형식) |
 | 16 | 감사 사용자 증적·이력 조회 | test_role_permissions(VIEWER), UI E2E |
 
+## 유료 도구 대체 기능 — 테스트 설계·LLM 트레이스 (v0.4.0, ADR-0007)
+
+| ID | 요구사항 | 구현 | 검증 | 상태 |
+|---|---|---|---|---|
+| TD-001 | UI 설계 지원: 화면 모델(항목·규칙) 정의, 와이어프레임 미리보기 | `services/design.py`, `api/design.py`, 화면 '화면 설계' | test_screen_scan_and_unit_checklist, UI E2E | 구현 |
+| TD-002 | 화면 HTML 스캔으로 항목 자동 추출(Tosca XScan 대체) | `checklist_rules.scan_html` | test_screen_scan_and_unit_checklist, UI E2E | 구현 |
+| TD-003 | 단위테스트 체크리스트 자동 작성(경계값·동등분할·오류 추측·위험 기반 우선순위) | `checklist_rules.generate_unit_checklist` | test_screen_scan_and_unit_checklist | 구현 |
+| TD-004 | 업무 흐름 그리기(레인·단계·판단·연계·화면, 끌기·연결·검증) | 화면 '업무 흐름'(SVG 편집기), `flow_rules.validate` | test_business_flow_integration_checklist, UI E2E(끌기·연결) | 구현 |
+| TD-005 | 통합테스트 체크리스트 자동 작성(경로·분기·연계·이관·종료·동시 처리) | `flow_rules.generate_integration_checklist` | test_business_flow_integration_checklist | 구현 |
+| TD-006 | 엑셀 산출물: 단위/통합 체크리스트(개별·전체), 화면정의서, 업무흐름 정의서 — 표지·개정이력·요약 수식 | `services/deliverables.py` | test_checklist_results_metrics_and_excel_roundtrip, test_screen_definition_excel_roundtrip, UI E2E(다운로드) | 구현 |
+| TD-007 | 엑셀로 결과 입력 후 가져오기, 화면정의서 엑셀 가져오기 | `import_checklist_results`, `import_screens` | 동일 | 구현 |
+| TD-008 | 체크리스트 버전·결과 이어받기, 결과 → 품질 지표, 결함 연결, 테스트 케이스 변환 | `design.py` | test_screen_scan…, test_checklist_results… | 구현 |
+| TD-009 | 모델 → 자동화 스크립트(Playwright 초안) | `checklist_rules.playwright_draft` | test_playwright_draft_runs_with_real_browser(실제 Chromium 6건 통과) | 구현 |
+| TD-010 | 권한·프로젝트 격리·감사 | `load_owned`, audit | test_design_permissions_and_isolation | 구현 |
+| LT-001 | LLM 트레이스 수집(REST·SDK, 토큰 인증), 실행 트리 | `services/traces.py`, `tools/axqa_trace.py` | test_builtin_traces_api, test_trace_sdk_with_project_token, 실도구 통합 | 구현 |
+| LT-002 | 사람 피드백, 트레이스 → 평가 데이터셋 | `traces.add_feedback`, `traces.to_dataset` | test_builtin_traces_api, UI E2E | 구현 |
+| LT-003 | 기간 요약 → AI 오류율·P95·질문당 토큰/비용 지표 | `traces.summarize` | test_builtin_traces_api, 실도구 통합 | 구현 |
+| LT-004 | 원문 마스킹(해제는 승인 권한)·보존기간 삭제 | `traces.ingest_runs`, `traces.purge_expired` | test_builtin_traces_api | 구현 |
+
+> 범위 밖(ADR-0007): 데스크톱/SAP 화면 자동화·녹화 재생(Tosca), 대규모 실시간 관측 대시보드(LangSmith) — 웹은 Playwright, 관측은 Phoenix 연계로 대응.
+
 ## 실제 도구 통합 테스트 (v0.3.0)
 
 `.github/workflows/integration-real.yml` 이 실제 도구를 컨테이너·CLI 로 띄우고 `tests/integration_real/run.py` 가 AX-QA 서버를 **API 로만** 조작해 끝까지 검증한다(14단계 모두 PASS).
@@ -141,4 +162,4 @@
 | Webhook 수신기 | - | 발송·HMAC 서명 검증 |
 | Ollama | qwen2.5:0.5b | Copilot 위험 점검, 토큰·사용량 기록 |
 
-> 미검증: LangSmith(SaaS/유료 자체 호스팅이라 CI 에서 띄울 수 없음 — 결과 파일·API 모의 서버로 검증), Tosca(상용 — JUnit 결과 파일로 검증).
+> 미검증: LangSmith·Tosca 원 제품(유료 — 결과 파일·모의 서버로 검증). 대신 v0.4.0 부터 자체 대체 기능(내장 트레이스 SDK, 테스트 설계·체크리스트·엑셀 산출물)을 실도구 통합 테스트에서 실제 HTTP 로 검증한다.
