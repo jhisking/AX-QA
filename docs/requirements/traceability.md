@@ -1,4 +1,4 @@
-# 요구사항 추적표 (v0.1.0)
+# 요구사항 추적표 (v0.3.0)
 
 명세 [`AX-QA-PLATFORM-SPEC.md`](../AX-QA-PLATFORM-SPEC.md) 요구사항 → 구현 위치 → 검증(자동 테스트) → 상태.
 상태: **구현**(자동 테스트로 검증) · **부분**(일부만 구현, 비고 참고) · **미구현**(후속, 화면에 활성화하지 않음).
@@ -10,9 +10,9 @@
 | IAM-001 | 로그인/로그아웃 | P0 | `api/auth.py`, `services/users.py` | test_auth_rbac::test_unauthenticated_and_csrf, UI E2E | 구현 |
 | IAM-002 | 역할 기반 권한(9개 역할) | P0 | `security/rbac.py` | test_role_permissions | 구현 |
 | IAM-003 | 프로젝트 단위 접근권한·격리 | P0 | `api/common.py` require_project/load_owned | test_project_isolation | 구현 |
-| IAM-004 | 사용자 초대·비활성화 | P1 | `api/admin.py` 등록(임시 비밀번호)·비활성화·세션 무효화 | test_disabled_user_session_revoked | 부분 — 초대 메일 발송 없음(임시 비밀번호 전달 방식) |
+| IAM-004 | 사용자 초대·비활성화 | P1 | `api/admin.py` 등록(임시 비밀번호 또는 초대 링크 메일, 72h 1회용)·비활성화·세션 무효화 | test_disabled_user_session_revoked, test_invite_email_and_notification_channels, 실도구(mailpit) | 구현 |
 | IAM-005 | 비밀번호 정책·잠금 | P1 | `security/passwords.py`, 5회 실패 15분 잠금, 첫 로그인 변경 강제 | test_login_failure_lockout, test_weak_password_rejected | 구현 |
-| IAM-006 | SSO/LDAP/AD | P2 | `users.sso_subject` 컬럼만 예약 | - | 미구현 |
+| IAM-006 | SSO/LDAP/AD | P2 | `services/ldap_auth.py`(서비스 계정 검색→사용자 bind, 자동 계정 생성, 관리자 역할 제외) | test_ldap_login_creates_local_user, 실도구(OpenLDAP) | 구현 — SAML/OIDC SSO 는 후속 |
 | IAM-007 | 로그인·권한 변경 감사로그 | P0 | `services/audit.py` 해시 체인 | test_audit_chain_detects_tampering | 구현 |
 
 ## 4.2 ~ 4.10 핵심 기능
@@ -22,12 +22,12 @@
 | 4.2 | 프로젝트 생성·수정·종료, 코드/고객사/유형/기간/상태 | `api/projects.py` | UI E2E, test_flows | 구현 |
 | 4.2 | 환경(개발/검증/스테이징/운영) | environments | test_runner_playwright(BASE_URL 전달) | 구현 |
 | 4.2 | 프로젝트별 도구 연결·품질 정책·게이트·멤버 | integrations / policies / members | test_flows | 구현 |
-| 4.2 | 산출물·증적 보관 정책 | `projects.evidence_retention_days` → `evidence.retention_until` | test_evidence… | 부분 — 보존기간 기록·표시, 만료 자동 파기 작업은 미구현 |
-| 4.3 | 품질 계획서 등록·버전 관리 | 정책 버전 관리 + 증적 업로드(PROJECT) | test_policy_versioning_and_na | 부분 — 계획서 전용 문서 화면 없음(증적으로 관리) |
+| 4.2 | 산출물·증적 보관 정책 | `retention_until` + `services/maintenance.py` 자동 파기(1시간 주기, 법적 보존 제외, 해시·메타데이터 유지, 감사 로그) | test_retention_purge_and_legal_hold | 구현 |
+| 4.3 | 품질 계획서 등록·버전 관리 | `quality_plans` 버전·승인(이전 승인본 RETIRED), 문서는 증적(SHA-256) 보관, 화면 '품질 계획서' | test_quality_plan_versions, UI E2E | 구현 |
 | 4.3 | 지표·산식·목표/경고/차단 | `services/catalog.py`, quality_metrics | test_policy_versioning_and_na | 구현 |
 | 4.3 | 요구사항-테스트-결함-조치-증적 추적 | `/projects/{id}/traceability` | test_manual_tests_traceability… | 구현 |
 | 4.3 | 기준 변경 승인·이력 | 정책 DRAFT→승인→ACTIVE/RETIRED, 변경 사유 | test_policy_versioning_and_na | 구현 |
-| 4.3 | 프로젝트 템플릿 | 정책 템플릿 GENERAL_SI / AX_RAG | test_flows | 부분 — 정책 템플릿만(스위트·체크리스트 템플릿은 후속) |
+| 4.3 | 프로젝트 템플릿 | `services/templates.py` SI 표준·AX RAG·AI Agent·데이터 이행·빈 구성(정책+스위트+환경), 기존 프로젝트 복제 | test_project_template_and_copy, UI E2E | 구현 |
 | 4.4 | 계획/스위트/케이스, 파일 가져오기, 버전 | `api/tests.py` CSV/XLSX | test_manual_tests… | 구현 |
 | 4.4 | 결과 상태 PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN/ERROR, 자동/수동 구분 | test_results, run_type | test_flows | 구현 |
 | 4.4 | 요구사항 커버리지 | REQ_COVERAGE 지표 | test_manual_tests… | 구현 |
@@ -37,7 +37,7 @@
 | 4.6 | idempotency·timeout·취소·동시 제한·correlation ID | 동일 | test_not_configured_and_job_controls, test_runner_timeout… | 구현 |
 | 4.7 | 필수 위젯 14종 | `views/dashboard.js` | UI E2E | 구현 — 위젯은 연계 도구 결과가 있을 때 표시, 없으면 N/A |
 | 4.7 | 필터: 프로젝트·기간·환경 | dashboard API | UI E2E | 구현 |
-| 4.7 | 필터: 시스템·테스트 유형·도구·빌드/커밋·중요도 | - | - | 부분 — 각 상세 화면(실행·측정 이력)에서 확인, 대시보드 필터는 후속 |
+| 4.7 | 필터: 시스템·테스트 유형·도구·빌드/커밋·중요도 | 대시보드 환경·도구·커밋·테스트 유형·심각도 필터 | test_dashboard_filters_ci_and_docx, UI E2E | 구현 |
 | 4.8 | 결함 등록·상태 흐름·권한별 승인·재발 | `api/defects.py` | test_full_quality_flow, test_role_permissions | 구현 |
 | 4.8 | AI 결함 요약·분류·유사 결함(확정은 사람) | `services/copilot.py` | test_copilot_suggestions… | 구현 |
 | 4.9 | 파일 저장·SHA-256·업로더·접근 이력·다운로드 권한 | `services/evidence.py`, `api/evidence.py` | test_evidence_pii_and_permissions | 구현 |
@@ -52,10 +52,10 @@
 |---|---|---|---|
 | 5.2 | 데이터셋 필드·버전·승인·단계 분리·PII 제거 경고·변경 비교 | `api/ai.py`, ai_datasets/cases | 구현 (test_ai_dataset_lifecycle_and_compare) |
 | 5.3 | 지표(정확성·관련성·충실도·Precision/Recall·환각·유해성·PII·도구 호출·Agent 성공·비용·지연) | catalog + 도구 메트릭 매핑, AI_COST_PER_QUERY·AI_TOKENS_PER_QUERY·AI_LATENCY_P95_MS·AI_ATTACK_DEFENSE_RATE | 구현 (test_ai_operational_metrics_and_attack_defense) — 단계별 지연은 후속 |
-| 5.3.1 | 분모 0 → N/A, Judge 모델·버전 기록, 표본 수, 기준 변경 시 비교 불가 표시 | scoring, ai_evaluations.judge_model, compare.note | 부분 — 표본 수 표시, 신뢰구간 계산은 후속 |
-| 5.4 | RAG 평가(Precision@K, Recall@K, MRR/NDCG …) | DeepEval/Promptfoo/표준 JSON 메트릭 수집 | 부분 — 순위 지표는 도구 결과를 표준 JSON 으로 가져오는 방식(자체 계산 없음) |
-| 5.5 | Agent 평가(목표 달성·도구 정확도·무단 작업 등) | AGENT_TASK_SUCCESS, TOOL_CALL_ACCURACY, AGENT_UNAUTHORIZED_ACTIONS | 부분 — Trace 기반 단계별 자동 분석은 후속 |
-| 5.6 | AI 보안 테스트(Prompt Injection·PII·권한 우회 …) | Promptfoo 레드팀 결과 수집, PII_LEAKAGE·무단 작업 지표 | 부분 — 공격 생성은 Promptfoo 에 위임 |
+| 5.3.1 | 분모 0 → N/A, Judge 모델·버전 기록, 표본 수, 기준 변경 시 비교 불가 표시 | scoring(Wilson 95% 신뢰구간, 표본 30 미만 경고), ai_evaluations.judge_model, compare.note | 구현 |
+| 5.4 | RAG 평가(Precision@K, Recall@K, MRR/NDCG, 출처 정확도, 거절 정확도) | 표준 JSON 의 retrieved/expected/cited_sources·should_refuse 로 자체 계산 + 도구 메트릭 수집 | 구현(test_rag_ranking_and_agent_trace_metrics) |
+| 5.5 | Agent 평가(목표 달성·도구 순서 정확도·과도 호출·HITL 준수·무단 작업) | agent.steps 기반 LCS 순서 정확도, AGENT_EXCESSIVE_STEPS, AGENT_HITL_COMPLIANCE + Phoenix span 수집(오류율·P95·토큰) | 구현(test_rag_ranking_and_agent_trace_metrics, test_phoenix_span_collect, 실도구 Phoenix) |
+| 5.6 | AI 보안 테스트(Prompt Injection·PII·권한 우회 …) | Promptfoo 레드팀 결과 수집, PII_LEAKAGE·무단 작업 지표 | 구현 — 공격 생성은 Promptfoo 레드팀에 위임(도구 재개발 금지 원칙) |
 
 ## 6. 일반 SI 품질 — 각 전문 도구 결과로 측정
 
@@ -81,14 +81,14 @@
 |---|---|---|
 | 9 | REST API(/api/v1) 전 항목, 표준 오류 형식, correlation ID, 페이지네이션 | 구현 — [openapi.yaml](../api/openapi.yaml) 자동 생성 |
 | 10 | 메뉴 10개 그룹·주요 화면 | 구현 — '품질 계획서'·'공통 코드'·'알림 설정' 메뉴는 미제공(위 4.3, 13 참고) |
-| 11.1 | AI 지원 10종 | 부분 — 테스트 케이스 초안, 실패 로그 요약, 유사 결함, 원인 후보, 보고서 초안 구현. 테스트 데이터 후보·지표 변화 원인 설명·위험 추천은 후속 |
+| 11.1 | AI 지원 10종 | 구현 — 테스트 케이스 초안, 실패 로그 요약, 유사 결함, 원인 후보, 보고서 초안, 테스트 데이터 후보, 지표 변화 원인 설명, 품질 위험·누락 점검(test_copilot_new_functions_usage_and_fallback, 실도구 Ollama) |
 | 11.2/11.3 | 권한·데이터 등급 확인→마스킹→승인된 게이트웨이→근거 연결→사람 검토 | 구현 (외부 LLM 이중 승인, 전송 전 마스킹, 제안/승인 분리) |
-| 11.4 | 모델 추상화(Provider·timeout·prompt version·data policy) | 부분 — Ollama/OpenAI 호환, 토큰·비용 추적·rate limit·fallback 은 후속 |
+| 11.4 | 모델 추상화(Provider·timeout·prompt version·data policy) | 구현 — Ollama/OpenAI 호환, 토큰·비용 추적(llm_usage), 분당 요청 한도, 대체 모델 |
 | 12.1 | TLS·암호화·RBAC·입력검증·CSRF/XSS/SQLi 방어·감사 위변조 방지 | 구현 — TLS 는 리버스 프록시에서 종료(운영 가이드) |
-| 12.1 | 관리자 MFA, API rate limiting, SBOM | 미구현 — 로그인 잠금만 제공 |
+| 12.1 | 관리자 MFA, API rate limiting, SBOM | 구현 — TOTP(RFC 6238) MFA·관리자 필수 정책, 사용자·IP 요청 제한, CycloneDX SBOM(릴리스 첨부) |
 | 12.3 | Health/Readiness, 백업/복구, 마이그레이션, 작업 큐 모니터링 | 구현 (`/healthz`, `/readyz`, `axqa backup/restore`, 시스템 상태 화면) |
 | 13 | 플랫폼 내 알림, 중복 방지 | 구현 |
-| 13 | 이메일·Webhook 채널, 사용자별 구독 설정 | 미구현 |
+| 13 | 이메일·Webhook 채널, 사용자별 구독 설정 | 구현 — SMTP·프로젝트 Webhook(HMAC 서명)·발송 대기열 재시도, 사용자별 이벤트×채널 구독(실도구 mailpit·Webhook 수신) |
 
 ## 참고 자료(AX 전환 QA 솔루션 TOP 3) 반영
 
@@ -123,5 +123,22 @@
 | 15 | 종합 품질 보고서 | test_full_quality_flow (4개 형식) |
 | 16 | 감사 사용자 증적·이력 조회 | test_role_permissions(VIEWER), UI E2E |
 
-> 미검증 항목: 실제 SonarQube·ZAP·Phoenix·LangSmith 서버, promptfoo/k6/deepeval/GX CLI 실행은 이 저장소 CI 에 해당 도구가 설치되어 있지 않아
-> **공식 결과 형식 샘플과 모의 API 서버로 검증**했습니다. 도입 시 [연계 문서](../integrations/integration-contract.md)의 'POC 확인 절차'를 수행하세요.
+## 실제 도구 통합 테스트 (v0.3.0)
+
+`.github/workflows/integration-real.yml` 이 실제 도구를 컨테이너·CLI 로 띄우고 `tests/integration_real/run.py` 가 AX-QA 서버를 **API 로만** 조작해 끝까지 검증한다(14단계 모두 PASS).
+
+| 도구 | 검증 버전 | 확인 내용 |
+|---|---|---|
+| k6 | v2.4.0 | 러너 실행 → P95·오류율 측정값 |
+| promptfoo | 0.127.0 | echo 공급자 eval → AI 통과율 66.7%(3건 중 2건) |
+| DeepEval | 4.3.7 | 사용자 정의 지표 test run → 통과율 66.7% |
+| Great Expectations | 1.25.0 | 검증 정의 실행 → 기대치 2/4 |
+| SonarQube Community | 26.11 | 실제 분석 후 API 수집(품질 게이트 등) |
+| OWASP ZAP | 2.17.1 | spider·passive scan 경고 수집 |
+| Arize Phoenix | latest(인증 사용) | OTLP span 8건 적재 → REST 수집 → 오류율 12.5%·P95 |
+| OpenLDAP | osixia 1.5.0 | 디렉터리 로그인·계정 자동 생성 |
+| mailpit(SMTP) | latest | 테스트 메일·초대 메일·초대 수락 |
+| Webhook 수신기 | - | 발송·HMAC 서명 검증 |
+| Ollama | qwen2.5:0.5b | Copilot 위험 점검, 토큰·사용량 기록 |
+
+> 미검증: LangSmith(SaaS/유료 자체 호스팅이라 CI 에서 띄울 수 없음 — 결과 파일·API 모의 서버로 검증), Tosca(상용 — JUnit 결과 파일로 검증).

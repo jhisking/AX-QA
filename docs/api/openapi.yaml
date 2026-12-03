@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AX-QA Platform API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     코드(Flask 라우트)에서 자동 생성된 API 목록입니다(tools/gen_docs.py).
     인증: 세션 쿠키(axqa_session). 변경 요청(POST/PUT/PATCH/DELETE)은 X-CSRF-Token 헤더 필요.
@@ -199,6 +199,16 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/accept-invite:
+    post:
+      tags: ["인증·알림"]
+      summary: "초대 메일 링크로 비밀번호를 설정한다(로그인 불필요)."
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /auth/change-password:
     post:
       tags: ["인증·알림"]
@@ -239,6 +249,65 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/mfa/disable:
+    post:
+      tags: ["인증·알림"]
+      summary: "mfa_disable"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/mfa/enable:
+    post:
+      tags: ["인증·알림"]
+      summary: "mfa_enable"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/mfa/setup:
+    post:
+      tags: ["인증·알림"]
+      summary: "OTP 앱 등록용 비밀키 발급(확인 전까지 세션에만 보관)."
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/mfa/verify:
+    post:
+      tags: ["인증·알림"]
+      summary: "mfa_verify"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /auth/notification-prefs:
+    get:
+      tags: ["인증·알림"]
+      summary: "get_prefs"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    put:
+      tags: ["인증·알림"]
+      summary: "put_prefs"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /auth/session:
     get:
       tags: ["인증·알림"]
@@ -269,6 +338,16 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /copilot/metric-change:
+    post:
+      tags: ["AI 평가·Copilot"]
+      summary: "copilot_metric_change"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /copilot/report-draft:
     post:
       tags: ["AI 평가·Copilot"]
@@ -279,10 +358,30 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /copilot/risk-review:
+    post:
+      tags: ["AI 평가·Copilot"]
+      summary: "copilot_risk_review"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /copilot/test-case-draft:
     post:
       tags: ["AI 평가·Copilot"]
       summary: "copilot_cases"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /copilot/test-data:
+    post:
+      tags: ["AI 평가·Copilot"]
+      summary: "copilot_test_data"
       responses:
         '200': {description: 성공}
         '400': {description: 입력 오류}
@@ -730,6 +829,16 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /project-templates:
+    get:
+      tags: ["프로젝트"]
+      summary: "project_templates"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /projects:
     get:
       tags: ["프로젝트"]
@@ -1119,6 +1228,35 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /projects/{pid}/quality-plans:
+    get:
+      tags: ["품질 정책·대시보드·보고서"]
+      summary: "list_plans"
+      parameters:
+        - name: pid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    post:
+      tags: ["품질 정책·대시보드·보고서"]
+      summary: "품질 계획서 새 버전 등록(multipart: title, summary, change_reason, file). 승인 전까지 DRAFT."
+      parameters:
+        - name: pid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /projects/{pid}/quality-snapshots:
     get:
       tags: ["품질 정책·대시보드·보고서"]
@@ -1295,6 +1433,21 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /quality-plans/{qid}/approve:
+    post:
+      tags: ["품질 정책·대시보드·보고서"]
+      summary: "approve_plan"
+      parameters:
+        - name: qid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /quality-snapshots/{sid}:
     get:
       tags: ["품질 정책·대시보드·보고서"]
@@ -1404,6 +1557,35 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/ldap:
+    get:
+      tags: ["시스템 관리"]
+      summary: "get_ldap"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    put:
+      tags: ["시스템 관리"]
+      summary: "put_ldap"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/ldap/test:
+    post:
+      tags: ["시스템 관리"]
+      summary: "test_ldap"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /system/llm:
     get:
       tags: ["시스템 관리"]
@@ -1427,6 +1609,84 @@ paths:
     post:
       tags: ["시스템 관리"]
       summary: "test_llm"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/llm/usage:
+    get:
+      tags: ["시스템 관리"]
+      summary: "llm_usage"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/maintenance/run:
+    post:
+      tags: ["시스템 관리"]
+      summary: "run_maintenance"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/outbox:
+    get:
+      tags: ["시스템 관리"]
+      summary: "outbox"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/security:
+    get:
+      tags: ["시스템 관리"]
+      summary: "get_security"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    put:
+      tags: ["시스템 관리"]
+      summary: "put_security"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/smtp:
+    get:
+      tags: ["시스템 관리"]
+      summary: "get_smtp"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    put:
+      tags: ["시스템 관리"]
+      summary: "put_smtp"
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /system/smtp/test:
+    post:
+      tags: ["시스템 관리"]
+      summary: "test_smtp"
       responses:
         '200': {description: 성공}
         '400': {description: 입력 오류}
@@ -1608,6 +1868,36 @@ paths:
     patch:
       tags: ["시스템 관리"]
       summary: "update_user"
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /users/{uid}/invite:
+    post:
+      tags: ["시스템 관리"]
+      summary: "resend_invite"
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /users/{uid}/reset-mfa:
+    post:
+      tags: ["시스템 관리"]
+      summary: "reset_mfa"
       parameters:
         - name: uid
           in: path

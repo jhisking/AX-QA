@@ -52,6 +52,7 @@ nav:
       - ADR-0003 작업 큐: decisions/ADR-0003-job-queue.md
       - ADR-0004 화면: decisions/ADR-0004-frontend.md
       - ADR-0005 점수: decisions/ADR-0005-scoring.md
+      - ADR-0006 인증·알림 채널: decisions/ADR-0006-auth-notification-channels.md
   - 검증:
       - 요구사항 추적표: requirements/traceability.md
       - 테스트 전략: test/test-strategy.md
