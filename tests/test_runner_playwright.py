@@ -36,12 +36,12 @@ def test_runner_blocks_unlisted_executable_and_path(settings, tmp_path):
 def test_runner_timeout_env_isolation_and_masking(settings, tmp_path):
     os.environ["AXQA_TEST_SERVER_SECRET"] = "server-only-secret"
     script = tmp_path / "s.py"
-    script.write_text("import os,sys,time\nprint('ENVVAL', os.environ.get('AXQA_TEST_SERVER_SECRET'))\n"
+    script.write_text(encoding="utf-8", data="import os,sys,time\nprint('ENVVAL', os.environ.get('AXQA_TEST_SERVER_SECRET'))\n"
                       "print('TOKEN', os.environ.get('MY_TOKEN'))\nprint('mail hong@corp.kr')\nsys.stdout.flush()\ntime.sleep(30)\n")
     log = tmp_path / "run.log"
     out = runner.run(settings, [sys.executable, str(script)], tmp_path, {"MY_TOKEN": "tok-12345"}, 3, log,
                      secrets_to_mask=["tok-12345"])
-    text = log.read_text()
+    text = log.read_text(encoding="utf-8")
     assert out.timed_out is True
     assert "server-only-secret" not in text and "ENVVAL None" in text  # 서버 환경변수 비전달
     assert "tok-12345" not in text and "[SECRET]" in text  # 비밀값 마스킹

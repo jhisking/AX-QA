@@ -90,6 +90,7 @@ def run(settings: Settings, argv: list[str], cwd: Path, env: dict[str, str], tim
     real_cwd = check_allowed(settings, argv, cwd)
     full_argv = resolve_executable(argv, real_cwd)
     child_env = {k: os.environ[k] for k in PASS_ENV if k in os.environ}
+    child_env.setdefault("PYTHONIOENCODING", "utf-8")
     child_env.update(env)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -129,7 +130,11 @@ def _finalize_log(log_path: Path, secrets_to_mask: list[str]) -> None:
     data = log_path.read_bytes()
     if len(data) > MAX_LOG_BYTES:
         data = data[:MAX_LOG_BYTES // 2] + b"\n...[log truncated]...\n" + data[-MAX_LOG_BYTES // 2:]
-    text = data.decode("utf-8", "replace")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:  # Windows 콘솔 코드페이지(cp949 등) 출력 대응
+        import locale
+        text = data.decode(locale.getpreferredencoding(False) or "utf-8", "replace")
     for s in secrets_to_mask:
         if s and len(s) >= 4:
             text = text.replace(s, "[SECRET]")
