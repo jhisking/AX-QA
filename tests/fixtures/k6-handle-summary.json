@@ -1,0 +1,2 @@
+{"metrics":{"http_req_duration":{"type":"trend","contains":"time","values":{"avg":900,"p(90)":1500,"p(95)":2500,"max":4000},"thresholds":{"p(95)<1000":{"ok":false}}},
+ "http_req_failed":{"type":"rate","values":{"rate":0.1,"passes":10,"fails":90}},"http_reqs":{"type":"counter","values":{"count":100,"rate":5}}}}

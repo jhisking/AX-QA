@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axqa-platform"
+dynamic = ["version"]
+description = "AX-QA Platform — SI·AX 통합 품질관리 플랫폼"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "Flask>=3.0,<4", "cryptography>=42", "openpyxl>=3.1,<4", "reportlab>=4.0", "defusedxml>=0.7", "waitress>=3.0",
+]
+
+[project.scripts]
+axqa = "axqa.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "axqa.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["axqa*"]
+
+[tool.setuptools.package-data]
+axqa = ["migrations/*.sql", "web/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    name: Test (Linux, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - uses: actions/setup-node@v4
+        if: matrix.python == '3.12'
+        with:
+          node-version: "22"
+      - name: Install Playwright (실제 러너 실행 테스트 + UI E2E)
+        if: matrix.python == '3.12'
+        run: |
+          npm install -g playwright@1
+          playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium
+      - name: Unit / API / integration tests
+        run: python -m pytest -v
+      - name: UI E2E smoke (실제 서버 + 브라우저)
+        if: matrix.python == '3.12'
+        run: |
+          AXQA_DATA_DIR="$RUNNER_TEMP/e2e" AXQA_ADMIN_PASSWORD='Start!2026Pw' AXQA_PORT=8099 python -m axqa serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8099/readyz && break; sleep 1; done
+          python tests/e2e/ui_smoke.py http://127.0.0.1:8099 'Start!2026Pw' ui-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.python == '3.12'
+        with:
+          name: ui-screenshots
+          path: ui-screenshots
+          if-no-files-found: ignore
+
+  test-windows:
+    name: Test (Windows, Python 3.12)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -v
+
+  docker:
+    name: Docker image build & health check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/docker/Dockerfile -t axqa:ci .
+      - name: Run container and check readiness
+        run: |
+          docker run -d --name axqa -p 8080:8080 -e AXQA_ADMIN_PASSWORD='Start!2026Pw' axqa:ci
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/readyz && exit 0; sleep 1; done
+          docker logs axqa; exit 1

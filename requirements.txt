@@ -1,0 +1,7 @@
+# AX-QA Platform 실행 의존성 (모두 오픈소스·무료 라이선스)
+Flask>=3.0,<4            # BSD-3-Clause
+cryptography>=42         # Apache-2.0 / BSD
+openpyxl>=3.1,<4         # MIT
+reportlab>=4.0           # BSD
+defusedxml>=0.7          # PSF
+waitress>=3.0            # ZPL-2.1 (운영용 WSGI 서버, Windows/Linux 공통)

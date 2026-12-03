@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="4" failures="1">
+  <testsuite name="login.spec" tests="4" failures="1" skipped="1">
+    <testcase classname="login.spec" name="로그인 성공" time="1.2"/>
+    <testcase classname="login.spec" name="잘못된 비밀번호" time="0.8">
+      <failure message="expected 401 got 200">AssertionError: expected 401 got 200 (user hong@example.com)</failure>
+    </testcase>
+    <testcase classname="login.spec" name="비밀번호 찾기" time="0"><skipped/></testcase>
+    <testcase classname="login.spec" name="로그아웃" time="0.3"/>
+  </testsuite>
+</testsuites>

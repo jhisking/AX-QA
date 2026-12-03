@@ -1,0 +1,21 @@
+# 단일 서버 배포 예시: docker compose -f deploy/compose/docker-compose.yml up -d
+# 폐쇄망: 인터넷 PC 에서 `docker save` 한 이미지 tar 를 반입해 `docker load` 후 사용(docs/operations/installation.md)
+services:
+  axqa:
+    image: ghcr.io/jhisking/ax-qa:latest
+    container_name: axqa
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      AXQA_DATA_DIR: /data
+      # 첫 실행 시 관리자 초기 비밀번호(미지정 시 /data/INITIAL_ADMIN_PASSWORD.txt 생성)
+      # AXQA_ADMIN_PASSWORD: "Change!Me2026"
+      AXQA_COOKIE_SECURE: "false"      # HTTPS 리버스 프록시 뒤에서는 true
+      AXQA_ALLOW_EXTERNAL_LLM: "false"
+      AXQA_RUNNER_ALLOWED_ROOTS: /data/workspace
+    volumes:
+      - axqa-data:/data
+
+volumes:
+  axqa-data:

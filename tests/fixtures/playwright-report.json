@@ -1,0 +1,4 @@
+{"config":{"version":"1.49.0"},"suites":[{"title":"home.spec.ts","file":"home.spec.ts","specs":[
+ {"title":"has title","file":"home.spec.ts","tests":[{"projectName":"chromium","status":"expected","results":[{"status":"passed","duration":812}]}]},
+ {"title":"search works","file":"home.spec.ts","tests":[{"projectName":"chromium","status":"unexpected","results":[{"status":"failed","duration":3020,"error":{"message":"Timeout 3000ms exceeded"}}]}]}
+],"suites":[]}]}

@@ -1,0 +1,35 @@
+# ERD (핵심 관계)
+
+```mermaid
+erDiagram
+  users ||--o{ project_members : ""
+  projects ||--o{ project_members : ""
+  projects ||--o{ environments : ""
+  projects ||--o{ tool_integrations : ""
+  projects ||--o{ quality_policies : ""
+  quality_policies ||--o{ quality_areas : ""
+  quality_policies ||--o{ quality_metrics : ""
+  projects ||--o{ requirements : ""
+  projects ||--o{ test_suites : ""
+  test_suites ||--o{ test_cases : ""
+  requirements ||--o{ test_cases : ""
+  test_suites ||--o{ test_runs : ""
+  test_runs ||--o{ test_results : ""
+  test_cases ||--o{ test_results : ""
+  projects ||--o{ ai_datasets : ""
+  ai_datasets ||--o{ ai_dataset_cases : ""
+  ai_datasets ||--o{ ai_evaluations : ""
+  ai_evaluations ||--o{ ai_evaluation_results : ""
+  projects ||--o{ findings : ""
+  projects ||--o{ measurements : ""
+  projects ||--o{ defects : ""
+  test_results ||--o{ defects : ""
+  defects ||--o{ defect_history : ""
+  projects ||--o{ evidence : ""
+  projects ||--o{ jobs : ""
+  tool_integrations ||--o{ jobs : ""
+  projects ||--o{ quality_snapshots : ""
+  projects ||--o{ reports : ""
+  projects ||--o{ ai_suggestions : ""
+```
+전체 컬럼: [데이터 사전](data-dictionary.md)

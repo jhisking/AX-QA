@@ -1,0 +1,6 @@
+# Arize Phoenix 연계
+- 어댑터: `axqa/integrations/observability.py` (PhoenixAdapter) · 기능: 연결 테스트(`/healthz`, `/v1/projects`), 표준 AI 평가 JSON 가져오기, Trace 링크
+- Trace 링크 템플릿 예: `{endpoint}/projects/{project}/traces/{trace_id}`
+- 평가 결과는 Phoenix evals 결과를 `axqa-ai-eval/v1` 표준 JSON 으로 내보내 가져온다(형식은 observability.py 상단 주석)
+- Trace 자동 수집(REST/OTel)은 Phoenix 버전별 API 를 공식 문서로 확인한 뒤 추가할 예정(추적표 5.5)
+- Prompt/Response 원문은 저장 전 마스킹. 프로젝트 정책상 저장 금지면 표준 JSON 에서 input/output 을 비워 가져온다

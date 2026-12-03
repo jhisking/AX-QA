@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<OWASPZAPReport version="2.14.0" generated="x">
+<site name="http://test.internal" host="test.internal" port="80" ssl="false"><alerts>
+<alertitem><pluginid>10202</pluginid><alert>Absence of Anti-CSRF Tokens</alert><name>Absence of Anti-CSRF Tokens</name><riskcode>2</riskcode><confidence>1</confidence><cweid>352</cweid><solution>Use tokens</solution>
+<instances><instance><uri>http://test.internal/form</uri><method>GET</method><param></param><evidence>&lt;form&gt;</evidence></instance></instances></alertitem>
+</alerts></site></OWASPZAPReport>

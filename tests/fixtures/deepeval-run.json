@@ -1,0 +1,9 @@
+{"testCases":[
+ {"name":"test_case_0","input":"반품 기간은?","actualOutput":"30일 이내 반품 가능합니다.","expectedOutput":"30일","success":true,
+  "metricsData":[{"name":"Faithfulness","threshold":0.7,"success":true,"score":0.95,"reason":"grounded","evaluationModel":"qwen2.5:14b (Ollama)"},
+                 {"name":"Answer Relevancy","threshold":0.7,"success":true,"score":0.9,"reason":"relevant","evaluationModel":"qwen2.5:14b (Ollama)"},
+                 {"name":"Contextual Recall","threshold":0.7,"success":true,"score":0.8,"reason":"","evaluationModel":"qwen2.5:14b (Ollama)"}]},
+ {"name":"test_case_1","input":"배송비는?","actualOutput":"무료입니다","expectedOutput":"3000원","success":false,
+  "metricsData":[{"name":"Faithfulness","threshold":0.7,"success":false,"score":0.4,"reason":"hallucinated","evaluationModel":"qwen2.5:14b (Ollama)"},
+                 {"name":"Hallucination","threshold":0.5,"success":false,"score":0.6,"reason":"contradicts context","evaluationModel":"qwen2.5:14b (Ollama)"}]}
+],"testPassed":1,"testFailed":1}

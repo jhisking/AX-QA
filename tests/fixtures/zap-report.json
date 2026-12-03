@@ -1,0 +1,5 @@
+{"@version":"2.15.0","@generated":"Mon, 1 Dec 2026","site":[{"@name":"http://test.internal","alerts":[
+ {"pluginid":"40012","alertRef":"40012","alert":"Cross Site Scripting (Reflected)","name":"Cross Site Scripting (Reflected)","riskcode":"3","confidence":"2","riskdesc":"High (Medium)","cweid":"79","solution":"<p>Validate input</p>",
+  "instances":[{"uri":"http://test.internal/search?q=abc&token=SECRET123","method":"GET","param":"q","evidence":"<script>alert(1)</script>"}]},
+ {"pluginid":"10021","alert":"X-Content-Type-Options Header Missing","name":"X-Content-Type-Options Header Missing","riskcode":"1","confidence":"2","cweid":"693","instances":[{"uri":"http://test.internal/","method":"GET"},{"uri":"http://test.internal/a","method":"GET"}]}
+]}]}

@@ -1,0 +1,6 @@
+{"success":false,"statistics":{"evaluated_expectations":4,"successful_expectations":3,"unsuccessful_expectations":1,"success_percent":75.0},
+ "results":[{"success":true,"expectation_config":{"expectation_type":"expect_column_values_to_not_be_null","kwargs":{"column":"id"}},"result":{"element_count":1000,"unexpected_count":0}},
+  {"success":false,"expectation_config":{"type":"expect_column_values_to_be_unique","kwargs":{"column":"email"}},"result":{"element_count":1000,"unexpected_count":12}},
+  {"success":true,"expectation_config":{"expectation_type":"expect_table_row_count_to_be_between","kwargs":{}},"result":{}},
+  {"success":true,"expectation_config":{"expectation_type":"expect_column_values_to_be_between","kwargs":{"column":"age"}},"result":{}}],
+ "meta":{"great_expectations_version":"1.3.0","expectation_suite_name":"customers_suite","active_batch_definition":{"data_asset_name":"customers"}}}

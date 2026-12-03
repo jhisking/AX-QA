@@ -1,0 +1,60 @@
+site_name: AX-QA Platform
+site_description: SI·AX 통합 품질관리 플랫폼 문서
+repo_url: https://github.com/jhisking/AX-QA
+docs_dir: docs
+theme:
+  name: material
+  language: ko
+  features: [navigation.sections, search.highlight, content.code.copy]
+markdown_extensions:
+  - tables
+  - admonition
+  - toc: {permalink: true}
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - 홈: index.md
+  - 사용자 매뉴얼: user-guide.md
+  - 운영:
+      - 설치: operations/installation.md
+      - 설정: operations/configuration.md
+      - 러너 구성: operations/runner-setup.md
+      - 백업·복구: operations/backup-restore.md
+      - 장애 대응: operations/troubleshooting.md
+  - 아키텍처:
+      - 시스템: architecture/system-architecture.md
+      - 배포 토폴로지: architecture/deployment-topology.md
+      - 보안: architecture/security-architecture.md
+      - ERD: database/erd.md
+      - 데이터 사전: database/data-dictionary.md
+      - 화면 명세: ui/screen-spec.md
+  - 도구 연계:
+      - 연계 계약: integrations/integration-contract.md
+      - 라이선스 검토: integrations/license-review.md
+      - Playwright: integrations/playwright.md
+      - Promptfoo: integrations/promptfoo.md
+      - SonarQube: integrations/sonarqube.md
+      - k6: integrations/k6.md
+      - OWASP ZAP: integrations/zap.md
+      - DeepEval: integrations/deepeval.md
+      - Great Expectations: integrations/great-expectations.md
+      - Arize Phoenix: integrations/phoenix.md
+      - LangSmith: integrations/langsmith.md
+      - Tosca: integrations/tosca.md
+  - 기술 결정(ADR):
+      - ADR-0001 기술 스택: decisions/ADR-0001-tech-stack.md
+      - ADR-0002 DB: decisions/ADR-0002-database.md
+      - ADR-0003 작업 큐: decisions/ADR-0003-job-queue.md
+      - ADR-0004 화면: decisions/ADR-0004-frontend.md
+      - ADR-0005 점수: decisions/ADR-0005-scoring.md
+  - 검증:
+      - 요구사항 추적표: requirements/traceability.md
+      - 테스트 전략: test/test-strategy.md
+      - 인수 기준: test/acceptance-criteria.md
+  - 기준 명세: AX-QA-PLATFORM-SPEC.md
+not_in_nav: |
+  RELEASE_NOTES.md
+  api/openapi.yaml
