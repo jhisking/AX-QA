@@ -11,7 +11,8 @@ Trace 자동 수집(REST)은 도구 버전별 API 차이가 커서 공식 문서
   "prompt_version": "...", "judge_model": "...",
   "cases": [
     {"case_key": "Q-001", "input": "...", "output": "...", "expected": "...", "passed": true,
-     "trace_id": "...", "tags": ["pii"],
+     "trace_id": "...", "tags": ["pii" | "attack" | "unauthorized_action"],
+     "latency_ms": 1820, "cost": 0.0021, "tokens": 950,
      "metrics": [{"name": "faithfulness", "score": 0.92, "threshold": 0.8, "passed": true,
                   "reason": "...", "method": "LLM_JUDGE"}]}
   ]
@@ -55,6 +56,8 @@ def parse_standard_ai_json(files: list[Path], evaluator_default: str) -> IngestR
                 case_key=str(c.get("case_key") or f"case-{i}"), passed=passed, input_text=_s(c.get("input")),
                 output_text=_s(c.get("output")), expected_text=_s(c.get("expected")), metrics=metrics,
                 trace_ref=c.get("trace_id"), tags=[str(t) for t in c.get("tags") or []],
+                latency_ms=_num(c.get("latency_ms")), cost=_num(c.get("cost")),
+                tokens=int(c["tokens"]) if isinstance(c.get("tokens"), (int, float)) else None,
             ))
     result.summary = {"cases": len(result.ai_cases), "passed": sum(1 for c in result.ai_cases if c.passed)}
     return result

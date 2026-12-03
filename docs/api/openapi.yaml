@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AX-QA Platform API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     코드(Flask 라우트)에서 자동 생성된 API 목록입니다(tools/gen_docs.py).
     인증: 세션 쿠키(axqa_session). 변경 요청(POST/PUT/PATCH/DELETE)은 X-CSRF-Token 헤더 필요.
@@ -158,6 +158,21 @@ paths:
     get:
       tags: ["AI 평가·Copilot"]
       summary: "두 평가의 지표별 평균·케이스별 통과 변화 비교(모델·프롬프트·데이터셋 버전 비교)."
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /api-tokens/{tid}:
+    delete:
+      tags: ["프로젝트"]
+      summary: "revoke_token"
+      parameters:
+        - name: tid
+          in: path
+          required: true
+          schema: {type: integer}
       responses:
         '200': {description: 성공}
         '400': {description: 입력 오류}
@@ -807,6 +822,35 @@ paths:
         '401': {description: 로그인 필요}
         '403': {description: 권한 없음/CSRF}
         '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /projects/{pid}/api-tokens:
+    get:
+      tags: ["프로젝트"]
+      summary: "list_tokens"
+      parameters:
+        - name: pid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+    post:
+      tags: ["프로젝트"]
+      summary: "CI/CD(Jenkins·GitLab CI) 용 토큰 발급. 토큰 원문은 이 응답에서 한 번만 제공된다."
+      parameters:
+        - name: pid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
   /projects/{pid}/audit-logs:
     get:
       tags: ["증적·감사"]
@@ -928,6 +972,21 @@ paths:
     get:
       tags: ["품질 정책·대시보드·보고서"]
       summary: "list_findings"
+      parameters:
+        - name: pid
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: 성공}
+        '400': {description: 입력 오류}
+        '401': {description: 로그인 필요}
+        '403': {description: 권한 없음/CSRF}
+        '404': {description: 없음 또는 접근 불가(프로젝트 격리)}
+  /projects/{pid}/gate:
+    get:
+      tags: ["품질 정책·대시보드·보고서"]
+      summary: "배포 승인 통제용 품질 게이트 확인(CI 파이프라인). allow 에 없는 게이트 상태면 passed=false."
       parameters:
         - name: pid
           in: path

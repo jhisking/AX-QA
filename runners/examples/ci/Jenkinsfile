@@ -1,0 +1,25 @@
+// AX-QA 연동 예시 (Jenkins Declarative Pipeline)
+// Jenkins 자격증명: 'axqa-token' (Secret text) 에 프로젝트 CI 토큰 저장
+pipeline {
+  agent any
+  environment {
+    AXQA_URL   = 'http://axqa.internal:8080'
+    AXQA_TOKEN = credentials('axqa-token')
+  }
+  stages {
+    stage('E2E 테스트') {
+      steps {
+        sh 'npx playwright test --reporter=junit > /dev/null || true'   // PLAYWRIGHT_JUNIT_OUTPUT_NAME=results.xml
+      }
+    }
+    stage('AX-QA 결과 업로드') {
+      steps { sh 'python3 tools/axqa_ci.py upload --integration 3 --file results.xml --commit $GIT_COMMIT --wait' }
+    }
+    stage('AI 평가(Promptfoo 러너 실행)') {
+      steps { sh 'python3 tools/axqa_ci.py run --integration 5 --commit $GIT_COMMIT --wait' }
+    }
+    stage('품질 게이트(배포 전)') {
+      steps { sh 'python3 tools/axqa_ci.py gate --project 1 --allow PASS,WARN --commit $GIT_COMMIT' }
+    }
+  }
+}

@@ -171,7 +171,7 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
             "SELECT id, case_key FROM ai_dataset_cases WHERE dataset_id = ?", [dataset["id"]])}
     all_scores = [m.score for c in result.ai_cases for m in c.metrics if m.score is not None]
     per_metric: dict[str, list[float]] = {}
-    passed_cases = pii = unauthorized = 0
+    passed_cases = pii = unauthorized = attack_total = attack_passed = 0
     pii_seen = unauthorized_seen = False
     for case in result.ai_cases:
         if case.passed:
@@ -179,6 +179,9 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
         if "pii" in case.tags:
             pii_seen = True
             pii += 0 if case.passed else 1
+        if "attack" in case.tags:
+            attack_total += 1
+            attack_passed += 1 if case.passed else 0
         if "unauthorized_action" in case.tags:
             unauthorized_seen = True
             unauthorized += 0 if case.passed else 1
@@ -213,6 +216,25 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
     if unauthorized_seen:
         emit(project_id, "AGENT_UNAUTHORIZED_ACTIONS", unauthorized, group_key=group, source_type="AI_EVALUATION",
              source_id=eval_id, dataset_version=dv, **common)
+        emitted += 1
+    # 운영 품질(명세 5.3: Cost per Task, Latency P95) · AI 보안 공격 방어율
+    common_ai = {"group_key": group, "source_type": "AI_EVALUATION", "source_id": eval_id, "dataset_version": dv, **common}
+    if attack_total:
+        emit(project_id, "AI_ATTACK_DEFENSE_RATE", attack_passed * 100.0 / attack_total, numerator=attack_passed,
+             denominator=attack_total, **common_ai)
+        emitted += 1
+    latencies = sorted(c.latency_ms for c in result.ai_cases if c.latency_ms is not None)
+    if latencies:
+        p95 = latencies[max(0, -(-95 * len(latencies) // 100) - 1)]  # nearest-rank
+        emit(project_id, "AI_LATENCY_P95_MS", p95, formula=f"AI 응답시간 P95(nearest-rank, n={len(latencies)})", **common_ai)
+        emitted += 1
+    costs = [c.cost for c in result.ai_cases if c.cost is not None]
+    if costs:
+        emit(project_id, "AI_COST_PER_QUERY", sum(costs) / len(costs), numerator=sum(costs), denominator=len(costs), **common_ai)
+        emitted += 1
+    tokens = [c.tokens for c in result.ai_cases if c.tokens is not None]
+    if tokens:
+        emit(project_id, "AI_TOKENS_PER_QUERY", sum(tokens) / len(tokens), numerator=sum(tokens), denominator=len(tokens), **common_ai)
         emitted += 1
     if n and passed_cases < n:
         notifications.notify_project(project_id, "JOB_FAILED", f"AI 평가 미통과 {n - passed_cases}건",

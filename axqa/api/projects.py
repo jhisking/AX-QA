@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify
 
 from .. import db
 from ..security import rbac
-from ..services import audit, policies
+from ..services import api_tokens, audit, policies
 from .common import ApiError, Body, current_user, load_owned, require_platform, require_project
 
 bp = Blueprint("projects", __name__)
@@ -205,4 +205,37 @@ def delete_env(eid: int):
     row = load_owned("environments", eid, "project.update")
     db.update("environments", eid, {"deleted_at": db.utcnow()})
     audit.log("ENVIRONMENT_DELETE", "environment", eid, row["project_id"])
+    return jsonify({"ok": True})
+
+
+# ---------- CI/CD 연동 토큰 ----------
+@bp.get("/projects/<int:pid>/api-tokens")
+def list_tokens(pid: int):
+    require_project(pid, "member.manage")
+    rows = db.query("SELECT t.*, u.display_name AS created_by_name FROM api_tokens t JOIN users u ON u.id = t.created_by "
+                    "WHERE t.project_id = ? ORDER BY t.id DESC", [pid])
+    return jsonify([api_tokens.public(r) for r in rows])
+
+
+@bp.post("/projects/<int:pid>/api-tokens")
+def create_token(pid: int):
+    """CI/CD(Jenkins·GitLab CI) 용 토큰 발급. 토큰 원문은 이 응답에서 한 번만 제공된다."""
+    require_project(pid, "member.manage")
+    b = Body()
+    name = b.str("name", required=True, max_len=100)
+    days = b.int("expires_days", min_value=1, max_value=730)
+    b.check()
+    tid, token = api_tokens.create(pid, name, current_user()["id"], days)
+    out = api_tokens.public(db.one("SELECT * FROM api_tokens WHERE id = ?", [tid]))
+    out["token"] = token
+    return jsonify(out), 201
+
+
+@bp.delete("/api-tokens/<int:tid>")
+def revoke_token(tid: int):
+    row = db.one("SELECT * FROM api_tokens WHERE id = ?", [tid])
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "토큰을 찾을 수 없습니다.")
+    require_project(row["project_id"], "member.manage")
+    api_tokens.revoke(row)
     return jsonify({"ok": True})

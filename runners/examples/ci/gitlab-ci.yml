@@ -1,0 +1,19 @@
+# AX-QA 연동 예시 (.gitlab-ci.yml) — Settings > CI/CD > Variables 에 AXQA_URL, AXQA_TOKEN(masked) 등록
+stages: [test, quality-gate]
+
+e2e:
+  stage: test
+  script:
+    - npx playwright test --reporter=junit || true      # PLAYWRIGHT_JUNIT_OUTPUT_NAME=results.xml
+    - python3 tools/axqa_ci.py upload --integration 3 --file results.xml --commit "$CI_COMMIT_SHA" --wait
+
+sonar:
+  stage: test
+  script:
+    - sonar-scanner
+    - python3 tools/axqa_ci.py collect --integration 4 --commit "$CI_COMMIT_SHA" --wait
+
+quality-gate:
+  stage: quality-gate
+  script:
+    - python3 tools/axqa_ci.py gate --project 1 --allow PASS,WARN --commit "$CI_COMMIT_SHA"

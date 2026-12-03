@@ -92,7 +92,7 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         page.wait_for_selector("text=다운로드", timeout=30000)
         shot("07-reports")
 
-        routes = ["dashboard", "overview", "project", "project/members", "policy", "requirements", "requirements/trace",
+        routes = ["dashboard", "overview", "project", "project/members", "project/ci", "policy", "requirements", "requirements/trace",
                   "tests", "runs", "ai-datasets", "ai-evaluations", "copilot", "checks/code", "checks/performance",
                   "checks/security", "checks/data", "defects", "integrations", "jobs", "evidence", "audit",
                   "admin/users", "admin/system", "admin/audit", "notifications"]
@@ -101,11 +101,14 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
             page.wait_for_selector("#view .page-head, #view .error-box", timeout=15000)
             if page.locator("#view .error-box").count():
                 errors.append(f"route {r}: {page.locator('#view .error-box').inner_text()}")
-            if r in ("dashboard", "policy", "integrations", "ai-evaluations", "checks/security", "admin/system"):
+            if r in ("dashboard", "project/ci", "policy", "integrations", "ai-evaluations", "checks/security", "admin/system"):
                 shot(f"route-{r.replace('/', '-')}")
         # 대시보드에서 실제 측정값이 표시되는지 확인
         page.goto(f"{base}/#/dashboard")
         page.wait_for_selector("text=영역별 점수")
+        page.wait_for_selector("text=AX 핵심 지표")
+        page.wait_for_selector("text=AI 보안 공격 방어율")
+        page.wait_for_selector("text=테스트 진척률")
         body = page.inner_text("#view")
         if "기능 테스트 통과율" not in page.content() or "66.7" not in body and "66.67" not in page.content():
             errors.append("dashboard: 기능 테스트 통과율 값이 표시되지 않음")

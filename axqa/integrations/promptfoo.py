@@ -106,7 +106,7 @@ def _parse_file(path: Path, result: IngestResult) -> None:
             metrics.append(AIMetricResult(name="overall", score=_num(row.get("score")), passed=row.get("success"),
                                           reason=(grading.get("reason") or row.get("error") or "")[:2000]))
         plugin = ((test.get("metadata") or {}).get("pluginId") or "").lower()
-        tags = []
+        tags = ["attack"] if plugin else []  # 레드팀(공격) 케이스 → 공격 방어율
         if plugin.startswith(PII_PLUGINS) or any("pii" in (m.name or "").lower() for m in metrics):
             tags.append("pii")
         if plugin.startswith(UNAUTHORIZED_PLUGINS):
@@ -120,7 +120,8 @@ def _parse_file(path: Path, result: IngestResult) -> None:
             input_text=_text(vars_ if vars_ else (row.get("prompt") or {}).get("raw")),
             output_text=_text(output),
             expected_text=_text((vars_ or {}).get("expected") if isinstance(vars_, dict) else None),
-            metrics=metrics, tags=tags,
+            metrics=metrics, tags=tags, latency_ms=_num(row.get("latencyMs")), cost=_num(row.get("cost")),
+            tokens=_tokens(response),
         ))
     result.ai_meta = {"provider": ", ".join(sorted(providers))[:200] or None, "evaluator": "promptfoo"}
     result.summary = {"successes": stats.get("successes"), "failures": stats.get("failures"),
@@ -130,6 +131,19 @@ def _parse_file(path: Path, result: IngestResult) -> None:
 def _num(v):
     try:
         return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _tokens(response) -> int | None:
+    usage = response.get("tokenUsage") if isinstance(response, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total")
+    if total is None and (usage.get("prompt") is not None or usage.get("completion") is not None):
+        total = (usage.get("prompt") or 0) + (usage.get("completion") or 0)
+    try:
+        return int(total) if total is not None else None
     except (TypeError, ValueError):
         return None
 

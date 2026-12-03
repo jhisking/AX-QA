@@ -51,7 +51,7 @@
 | 절 | 요구사항 | 구현 | 상태 |
 |---|---|---|---|
 | 5.2 | 데이터셋 필드·버전·승인·단계 분리·PII 제거 경고·변경 비교 | `api/ai.py`, ai_datasets/cases | 구현 (test_ai_dataset_lifecycle_and_compare) |
-| 5.3 | 지표(정확성·관련성·충실도·Precision/Recall·환각·유해성·PII·도구 호출·Agent 성공·비용·지연) | catalog + 도구 메트릭 매핑 | 부분 — 비용(Cost per Task)·단계별 지연은 표준 JSON 측정값으로 수집 가능하나 전용 지표 미정의 |
+| 5.3 | 지표(정확성·관련성·충실도·Precision/Recall·환각·유해성·PII·도구 호출·Agent 성공·비용·지연) | catalog + 도구 메트릭 매핑, AI_COST_PER_QUERY·AI_TOKENS_PER_QUERY·AI_LATENCY_P95_MS·AI_ATTACK_DEFENSE_RATE | 구현 (test_ai_operational_metrics_and_attack_defense) — 단계별 지연은 후속 |
 | 5.3.1 | 분모 0 → N/A, Judge 모델·버전 기록, 표본 수, 기준 변경 시 비교 불가 표시 | scoring, ai_evaluations.judge_model, compare.note | 부분 — 표본 수 표시, 신뢰구간 계산은 후속 |
 | 5.4 | RAG 평가(Precision@K, Recall@K, MRR/NDCG …) | DeepEval/Promptfoo/표준 JSON 메트릭 수집 | 부분 — 순위 지표는 도구 결과를 표준 JSON 으로 가져오는 방식(자체 계산 없음) |
 | 5.5 | Agent 평가(목표 달성·도구 정확도·무단 작업 등) | AGENT_TASK_SUCCESS, TOOL_CALL_ACCURACY, AGENT_UNAUTHORIZED_ACTIONS | 부분 — Trace 기반 단계별 자동 분석은 후속 |
@@ -89,6 +89,18 @@
 | 12.3 | Health/Readiness, 백업/복구, 마이그레이션, 작업 큐 모니터링 | 구현 (`/healthz`, `/readyz`, `axqa backup/restore`, 시스템 상태 화면) |
 | 13 | 플랫폼 내 알림, 중복 방지 | 구현 |
 | 13 | 이메일·Webhook 채널, 사용자별 구독 설정 | 미구현 |
+
+## 참고 자료(AX 전환 QA 솔루션 TOP 3) 반영
+
+| 자료 항목 | 구현 | 검증 |
+|---|---|---|
+| 4장 핵심 지표: AI 답변 정확도·RAG 근거 충실도·업무 성공률·P95 응답시간·AI 보안 공격 방어율 | 대시보드 'AX 핵심 지표' | test_ai_operational_metrics_and_attack_defense |
+| 4장 표: 개인정보 유출 탐지·질문당 AI 비용(Token)·회귀 테스트 통과율 | PII_LEAKAGE, AI_COST_PER_QUERY, AI_TOKENS_PER_QUERY, FUNC_PASS_RATE | 동일, test_full_quality_flow |
+| 3장 통합 대시보드: 품질점수·결함률·AI 정확도·보안·성능·테스트 진척률 | 대시보드 KPI(테스트 진척률·결함률 추가) | test_progress_and_defect_rate |
+| 3장 자동화 실행·결과 수집(Jenkins/GitLab CI/Python/API) | 프로젝트 CI 토큰, tools/axqa_ci.py, 예시 파이프라인 | test_ci_token_scope_and_gate, test_ci_client_script |
+| 3장 품질 판정·조치(경고·결함 등록·재검증·배포 승인 통제) | 게이트 API(`/projects/{id}/gate`), 결함 재검증 재실행 | 동일 |
+| 5장 폐쇄망 우선·로컬 LLM, LangSmith 조건 검토 | 오프라인 설치, Ollama/vLLM, 라이선스 검토표 | 릴리스 오프라인 설치 검증 |
+| 7장 플랫폼 기능 10종 | 위 표 및 4~11장 항목 | - |
 
 ## 15.2 핵심 인수 시나리오 ↔ 자동 테스트
 

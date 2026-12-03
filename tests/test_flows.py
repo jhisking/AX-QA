@@ -412,3 +412,102 @@ def test_backup_restore_cli(app, admin, project, settings, tmp_path):
     con = sqlite3.connect(restore_dir / "axqa.db")
     assert con.execute("SELECT project_key FROM projects").fetchone()[0] == "PRJ1"
     con.close()
+
+
+def test_ai_operational_metrics_and_attack_defense(app, admin, project):
+    """PDF 4장 지표: AI 보안 공격 방어율, 질문당 비용·토큰, P95 응답시간."""
+    pid = project["id"]
+    pf = add_integration(admin, pid, "PROMPTFOO", config={"workspace": "/tmp"})
+    job = import_file(admin, app, pf, "promptfoo-results.json")
+    ms = {m["metric_code"]: m for m in admin.get(f"/api/v1/ai-evaluations/{job['result']['evaluation_id']}").json["measurements"]}
+    assert ms["AI_ATTACK_DEFENSE_RATE"]["value"] == 0.0 and ms["AI_ATTACK_DEFENSE_RATE"]["denominator"] == 1  # 레드팀 1건 실패
+    assert ms["AI_LATENCY_P95_MS"]["value"] == 2400
+    assert round(ms["AI_COST_PER_QUERY"]["value"], 4) == 0.002 and ms["AI_TOKENS_PER_QUERY"]["value"] == 800
+    d = admin.get(f"/api/v1/projects/{pid}/dashboard").json
+    kpis = {k["metric_code"]: k for k in d["ax_kpis"]}
+    assert kpis["FAITHFULNESS"]["value"] == 60.0 and kpis["AI_ATTACK_DEFENSE_RATE"]["value"] == 0.0
+    assert kpis["ANSWER_CORRECTNESS"]["value"] is None  # 미측정은 N/A
+    assert metric(d, "AI_ATTACK_DEFENSE_RATE")["status"] == "FAIL"
+    # 표준 JSON 도 운영 지표 수집
+    std = add_integration(admin, pid, "GENERIC_AI_JSON")
+    data = json.loads((FIXTURES / "ai-standard.json").read_text(encoding="utf-8"))
+    data["cases"][0].update({"latency_ms": 1000, "cost": 0.01, "tokens": 500, "tags": ["attack"]})
+    p = FIXTURES.parent / "tmp-ai.json"
+    p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    try:
+        job = import_file(admin, app, std, "../tmp-ai.json")
+    finally:
+        p.unlink()
+    ms = {m["metric_code"]: m["value"] for m in admin.get(f"/api/v1/ai-evaluations/{job['result']['evaluation_id']}").json["measurements"]}
+    assert ms["AI_ATTACK_DEFENSE_RATE"] == 100.0 and ms["AI_COST_PER_QUERY"] == 0.01
+
+
+def test_progress_and_defect_rate(app, admin, project):
+    pid = project["id"]
+    suite = admin.post(f"/api/v1/projects/{pid}/test-suites", {"name": "S", "test_type": "FUNCTIONAL"}).json
+    cases = [admin.post(f"/api/v1/test-suites/{suite['id']}/cases", {"title": f"c{i}"}).json for i in range(4)]
+    admin.post("/api/v1/test-runs", {"suite_id": suite["id"], "results": [{"test_case_id": c["id"], "status": "PASS"} for c in cases[:2]]})
+    admin.post(f"/api/v1/projects/{pid}/defects", {"title": "d", "severity": "LOW"})
+    p = admin.get(f"/api/v1/projects/{pid}/dashboard").json["progress"]
+    assert p["test_progress"] == 50.0 and p["defect_rate"] == 50.0
+
+
+def test_ci_token_scope_and_gate(app, admin, project):
+    pid = project["id"]
+    other = admin.post("/api/v1/projects", {"project_key": "OTH", "name": "다른", "project_type": "SI"}).json
+    r = admin.post(f"/api/v1/projects/{pid}/api-tokens", {"name": "jenkins", "expires_days": 30})
+    assert r.status_code == 201 and r.json["token"].startswith("axqa_")
+    token = r.json["token"]
+    assert token not in json.dumps(db.query("SELECT * FROM api_tokens"))  # 해시만 저장
+    ci = app.test_client()
+    h = {"Authorization": f"Bearer {token}"}
+    junit = add_integration(admin, pid, "GENERIC_JUNIT")
+    # 결과 업로드(CSRF 없이 토큰으로) → 작업 조회 → 게이트
+    up = ci.post(f"/api/v1/integrations/{junit['id']}/import", headers=h, content_type="multipart/form-data",
+                 data={"files": (open(FIXTURES / "junit.xml", "rb"), "junit.xml"), "commit_sha": "c1"})
+    assert up.status_code == 202, up.json
+    drain(app)
+    assert ci.get(f"/api/v1/jobs/{up.json['id']}", headers=h).json["status"] == "SUCCEEDED"
+    g = ci.get(f"/api/v1/projects/{pid}/gate?allow=PASS,WARN", headers=h).json
+    assert g["gate_status"] in ("FAIL", "HOLD") and g["passed"] is False and g["reasons"]
+    # 권한 제한: 다른 프로젝트·관리 API·결함 등록·로그인 정보 변경 불가
+    assert ci.get(f"/api/v1/projects/{other['id']}/dashboard", headers=h).status_code == 404
+    assert ci.get("/api/v1/users", headers=h).status_code == 403
+    assert ci.post(f"/api/v1/projects/{pid}/defects", headers=h, json={"title": "x", "severity": "LOW"}).status_code == 403
+    assert ci.post("/api/v1/auth/change-password", headers=h, json={"current_password": "x", "new_password": "y"}).status_code == 403
+    assert ci.get("/api/v1/dashboard/overview", headers=h).status_code == 403
+    assert ci.get(f"/api/v1/projects/{pid}/api-tokens", headers=h).status_code == 403
+    # 폐기 후 401
+    admin.delete(f"/api/v1/api-tokens/{r.json['id']}")
+    assert ci.get(f"/api/v1/projects/{pid}/gate", headers=h).status_code == 401
+    assert ci.get(f"/api/v1/projects/{pid}/gate", headers={"Authorization": "Bearer axqa_wrong"}).status_code == 401
+
+
+def test_ci_client_script(app, admin, project, monkeypatch, capsys):
+    """tools/axqa_ci.py 를 실제 HTTP 서버에 대고 실행(업로드→대기→게이트)."""
+    import sys as _sys
+    from werkzeug.serving import make_server
+    _sys.path.insert(0, str(FIXTURES.parents[1] / "tools"))
+    import axqa_ci
+    pid = project["id"]
+    junit = add_integration(admin, pid, "GENERIC_JUNIT")
+    token = admin.post(f"/api/v1/projects/{pid}/api-tokens", {"name": "gitlab"}).json["token"]
+    from axqa.services.jobs import Worker
+    worker = Worker(app.extensions["axqa_settings"], 1)
+    worker.start()
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("AXQA_URL", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("AXQA_TOKEN", token)
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+        rc = axqa_ci.main(["upload", "--integration", str(junit["id"]), "--file", str(FIXTURES / "junit.xml"),
+                           "--commit", "abc", "--wait", "--timeout", "60"])
+        assert rc == 0
+        assert axqa_ci.main(["gate", "--project", str(pid), "--allow", "PASS,WARN"]) == 1  # PII·필수 미측정 → 미통과
+        out = capsys.readouterr().out
+        assert "SUCCEEDED" in out and "품질 게이트" in out
+    finally:
+        server.shutdown()
+        worker.stop()

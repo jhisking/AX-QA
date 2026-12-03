@@ -14,6 +14,7 @@ from flask import g, request
 
 from .. import db
 from ..security import rbac
+from ..services import api_tokens
 
 
 class ApiError(Exception):
@@ -42,7 +43,7 @@ def current_user() -> dict:
 
 def require_platform(perm: str) -> dict:
     user = current_user()
-    if perm not in rbac.platform_permissions(user["id"]):
+    if getattr(g, "api_token", None) or perm not in rbac.platform_permissions(user["id"]):
         raise forbidden(perm)
     return user
 
@@ -54,6 +55,10 @@ def require_project(project_id: int, perm: str = "project.read") -> dict:
     if not project:
         raise not_found("프로젝트")
     perms = rbac.project_permissions(user["id"], project_id)
+    token = getattr(g, "api_token", None)
+    if token is not None:
+        # CI 토큰: 발급된 프로젝트에서만, 제한된 권한 ∩ 발급자 권한
+        perms = set() if token["project_id"] != project_id else perms & api_tokens.TOKEN_PERMISSIONS
     if not perms:
         raise not_found("프로젝트")
     if perm not in perms:

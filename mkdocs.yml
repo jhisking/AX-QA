@@ -18,6 +18,7 @@ markdown_extensions:
 nav:
   - 홈: index.md
   - 사용자 매뉴얼: user-guide.md
+  - 개발환경 스펙: development/dev-environment.md
   - 운영:
       - 설치: operations/installation.md
       - 설정: operations/configuration.md
@@ -33,6 +34,7 @@ nav:
       - 화면 명세: ui/screen-spec.md
   - 도구 연계:
       - 연계 계약: integrations/integration-contract.md
+      - CI/CD(Jenkins·GitLab): integrations/ci-cd.md
       - 라이선스 검토: integrations/license-review.md
       - Playwright: integrations/playwright.md
       - Promptfoo: integrations/promptfoo.md
@@ -55,6 +57,7 @@ nav:
       - 테스트 전략: test/test-strategy.md
       - 인수 기준: test/acceptance-criteria.md
   - 기준 명세: AX-QA-PLATFORM-SPEC.md
+  - 참고 자료(QA 솔루션 TOP3): reference/AX-QA-solutions-top3.md
 not_in_nav: |
   RELEASE_NOTES.md
   api/openapi.yaml

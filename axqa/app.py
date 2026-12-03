@@ -17,9 +17,12 @@ from .api import ALL_BLUEPRINTS
 from .api.common import ApiError
 from .config import Settings, load_settings
 from .security import crypto, rbac
-from .services import evidence, users
+from .services import api_tokens, evidence, users
 
 STATIC_DIR = Path(__file__).parent / "web" / "static"
+# CI 토큰으로 호출할 수 있는 API(모두 프로젝트 권한 확인을 거친다)
+TOKEN_PATHS = ("/api/v1/projects/", "/api/v1/integrations/", "/api/v1/jobs", "/api/v1/test-runs/",
+               "/api/v1/ai-evaluations/", "/api/v1/reports/")
 PUBLIC_ENDPOINTS = {"/api/v1/auth/login", "/api/v1/auth/session", "/api/v1/health"}
 log = logging.getLogger("axqa")
 
@@ -63,7 +66,20 @@ def create_app(settings: Settings | None = None, start_worker: bool | None = Non
     def _before():
         g.correlation_id = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
         g.user = None
+        g.api_token = None
         if not request.path.startswith("/api/"):
+            return None
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            # CI/CD 토큰 인증: 쿠키·CSRF 를 쓰지 않으며 권한은 api_tokens.TOKEN_PERMISSIONS 로 제한된다.
+            token = api_tokens.authenticate(auth[7:].strip())
+            user = db.one("SELECT * FROM users WHERE id = ? AND status = 'ACTIVE'", [token["created_by"]]) if token else None
+            if not user:
+                raise ApiError(401, "INVALID_TOKEN", "API 토큰이 유효하지 않거나 만료되었습니다.")
+            if not request.path.startswith(TOKEN_PATHS):
+                raise ApiError(403, "TOKEN_NOT_ALLOWED", "API 토큰으로 사용할 수 없는 API 입니다.")
+            g.api_token = token
+            g.user = {**user, "username": f"{user['username']} (token:{token['name']})", "must_change_password": 0}
             return None
         uid = session.get("uid")
         if uid:

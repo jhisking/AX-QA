@@ -1,5 +1,13 @@
 # 변경 이력
 
+## 0.2.0 (2026-12-04) — 참고 자료(AX 전환 QA 솔루션 TOP 3) 반영
+- AX 핵심 지표 대시보드: AI 답변 정확도·근거 충실도·업무 성공률·P95 응답시간·AI 보안 공격 방어율·질문당 비용
+- 신규 지표: AI_ATTACK_DEFENSE_RATE, AI_COST_PER_QUERY, AI_TOKENS_PER_QUERY, AI_LATENCY_P95_MS (Promptfoo·표준 JSON 수집)
+- 테스트 진척률·결함률 KPI
+- CI/CD 연계: 프로젝트 API 토큰, tools/axqa_ci.py(결과 업로드·실행·작업 대기·배포 전 품질 게이트), Jenkinsfile·GitLab CI 예시
+- 문서: 개발환경 스펙, CI/CD 연계, 참고 자료 요약
+
+
 ## 0.1.0 (2026-12-03) — 첫 릴리스(MVP)
 - 인증·RBAC(9개 역할)·프로젝트 격리·감사 로그(해시 체인)
 - 프로젝트·환경·참여자, 품질 정책 버전·승인, 점수·게이트(N/A/HOLD)

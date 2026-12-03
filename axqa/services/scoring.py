@@ -113,7 +113,7 @@ PLATFORM_METRICS = {
 }
 
 
-def _measured_value(code: str, direction: str, project_id: int, start: str | None, end: str | None,
+def measured_value(code: str, direction: str, project_id: int, start: str | None, end: str | None,
                     environment_id: int | None) -> dict | None:
     params: list = [project_id, code]
     extra = _period_clause("measured_at", start, end, params)
@@ -198,7 +198,7 @@ def calculate(policy: dict, project_id: int, period_start: str | None = None, pe
         if code in PLATFORM_METRICS:
             measured = _platform_value(code, project_id, period_start, period_end, environment_id)
         else:
-            measured = _measured_value(code, m["direction"], project_id, period_start, period_end, environment_id)
+            measured = measured_value(code, m["direction"], project_id, period_start, period_end, environment_id)
         item = {
             "metric_code": code, "metric_name": m["metric_name"], "area": m["category"],
             "direction": m["direction"], "unit": m["unit"], "formula": m["formula_definition"],

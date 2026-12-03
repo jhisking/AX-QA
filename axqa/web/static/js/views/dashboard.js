@@ -46,7 +46,15 @@ export async function renderDashboard(view, _parts, ctx) {
         </div>
       </div>
       ${s ? scoreSection(s) : html`<div class="notice warn">품질 정책을 먼저 승인하세요. <a href="#/policy">품질 정책</a></div>`}
-      <div class="grid-4">
+      <div class="card"><h3>AX 핵심 지표 <span class="small muted">최신 측정값 · 미측정은 N/A</span></h3>
+        <div class="grid-4 ax-kpis">${d.ax_kpis.map((k) => html`<div class="kpi"><span class="label">${k.metric_name}</span>
+          <span class="value">${k.value === null ? 'N/A' : `${fmtNum(k.value, k.unit === 'USD' ? 4 : 1)}${k.unit === '%' ? '%' : ` ${k.unit}`}`}</span>
+          <span class="note">${k.denominator ? `표본 ${fmtNum(k.denominator, 0)}` : (k.value === null ? '측정 데이터 없음' : '')}</span></div>`)}</div></div>
+      <div class="grid-3">
+        ${kpiCard('테스트 진척률', d.progress.test_progress === null ? 'N/A' : `${d.progress.test_progress}%`,
+          d.progress.total_cases ? `${d.progress.executed_cases}/${d.progress.total_cases} 케이스 실행` : '등록된 케이스 없음')}
+        ${kpiCard('결함률', d.progress.defect_rate === null ? 'N/A' : `${d.progress.defect_rate}%`,
+          `결함 ${d.progress.defect_count}건 ÷ 실행 케이스 ${d.progress.executed_cases}건`)}
         ${kpiCard('테스트 통과율(최근 실행)', d.latest_tests?.executed ? `${fmtNum((d.latest_tests.passed * 100) / d.latest_tests.executed)}%` : 'N/A',
           d.latest_tests?.total ? `${d.latest_tests.passed ?? 0}/${d.latest_tests.executed ?? 0} 통과` : '실행 이력 없음')}
         ${kpiCard('미해결 결함', d.open_defects_by_severity.reduce((a, r) => a + r.n, 0), d.open_defects_by_severity.map((r) => `${r.severity} ${r.n}`).join(' · ') || '없음')}

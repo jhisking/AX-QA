@@ -8,4 +8,4 @@
     db.py          SQLite 연결과 마이그레이션.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

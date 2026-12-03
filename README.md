@@ -7,7 +7,8 @@
 - 웹 브라우저로 접속하는 서버형 제품 (Windows/Linux, Docker)
 - **모든 구성 요소가 무료·오픈소스** (Apache-2.0)
 - **폐쇄망 설치·운영 가능**: 인터넷·CDN·외부 DB·메시지 브로커 없이 동작, 오프라인 설치 패키지 제공
-- 기준 명세: [`docs/AX-QA-PLATFORM-SPEC.md`](docs/AX-QA-PLATFORM-SPEC.md) · 요구사항 추적표: [`docs/requirements/traceability.md`](docs/requirements/traceability.md)
+- 기준 명세: [`docs/AX-QA-PLATFORM-SPEC.md`](docs/AX-QA-PLATFORM-SPEC.md) · 참고 자료: [`docs/reference/AX-QA-solutions-top3.md`](docs/reference/AX-QA-solutions-top3.md) · 요구사항 추적표: [`docs/requirements/traceability.md`](docs/requirements/traceability.md)
+- 개발환경: [`docs/development/dev-environment.md`](docs/development/dev-environment.md) · 문서 사이트: https://jhisking.github.io/AX-QA/
 
 ## 주요 기능
 
@@ -21,6 +22,8 @@
 | 실행 오케스트레이션 | DB 기반 작업 큐·워커, 격리 러너(셸 미사용·허용 목록·시간 제한·취소·재시도·idempotency·상관 ID) |
 | AX/AI 품질 | 평가 데이터셋 버전·승인·PII 경고, LLM/RAG/Agent 평가 결과, 모델·프롬프트·데이터셋 비교, 레드팀(PII·무단 작업) 지표 |
 | 품질 점검 | 코드(SonarQube)·성능(k6)·보안(ZAP, 재점검 자동 해결)·데이터(GE) 측정 이력 |
+| AX 핵심 지표 | AI 답변 정확도·근거 충실도·업무 성공률·P95 응답시간·**AI 보안 공격 방어율·질문당 비용/토큰**, 테스트 진척률·결함률 |
+| CI/CD 연계 | Jenkins·GitLab CI 용 프로젝트 토큰, `tools/axqa_ci.py`(결과 업로드·실행·**배포 전 품질 게이트 확인**) |
 | 점수·게이트 | 산식·분자/분모·출처·도구 버전·평가셋 버전 보존, **N/A ≠ 0점**, 필수 지표 FAIL→FAIL / 미측정→HOLD |
 | 결함 | 상태 흐름·승인 권한, 실패 테스트/취약점에서 결함 생성, 재검증 시 자동 재실행, 재발 기록 |
 | 증적·감사 | SHA-256 무결성 검증, 민감정보 자동 탐지·등급 상향, 다운로드 감사, **해시 체인 감사 로그** |

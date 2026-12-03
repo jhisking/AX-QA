@@ -70,6 +70,8 @@ def approve_policy(policy_id: int):
 
 
 # ---------- 대시보드 ----------
+AX_KPIS = ["ANSWER_CORRECTNESS", "FAITHFULNESS", "AGENT_TASK_SUCCESS", "AI_LATENCY_P95_MS", "PERF_P95_MS",
+           "AI_ATTACK_DEFENSE_RATE", "AI_COST_PER_QUERY"]
 def _score(pid: int) -> dict | None:
     policy = policies.active_policy(pid)
     if not policy:
@@ -125,10 +127,57 @@ def dashboard(pid: int):
         if j["status"] in ("FAILED", "TIMEOUT"):
             actions.append({"level": "WARN", "message": f"작업 #{j['id']} {j['status']}: {j['error_message'] or ''}"[:200],
                             "link": f"#/jobs/{j['id']}"})
+    # AX 핵심 지표(정책 포함 여부와 무관하게 최신 측정값 표시)와 결함률·테스트 진척률
+    start = request.args.get("period_start") or None
+    env_id = arg_int("environment_id")
+    ax_kpis = []
+    for code in AX_KPIS:
+        name, _area, direction, unit = catalog.METRICS[code][:4]
+        m = scoring.measured_value(code, direction, pid, start, None, env_id)
+        ax_kpis.append({"metric_code": code, "metric_name": name, "unit": unit,
+                        "value": m["value"] if m else None, "denominator": m["denominator"] if m else None})
+    total_cases = db.scalar("SELECT COUNT(*) FROM test_cases tc JOIN test_suites s ON s.id = tc.suite_id WHERE s.project_id = ? "
+                            "AND tc.status = 'ACTIVE' AND tc.deleted_at IS NULL AND s.deleted_at IS NULL", [pid])
+    executed_cases = db.scalar(
+        "SELECT COUNT(DISTINCT tc.id) FROM test_cases tc JOIN test_suites s ON s.id = tc.suite_id JOIN test_results tr "
+        "ON tr.test_case_id = tc.id WHERE s.project_id = ? AND tc.status = 'ACTIVE' AND tc.deleted_at IS NULL "
+        "AND tr.result_status <> 'NOT_RUN'", [pid])
+    defect_count = db.scalar("SELECT COUNT(*) FROM defects WHERE project_id = ? AND deleted_at IS NULL AND status <> 'REJECTED'", [pid])
+    progress = {
+        "test_progress": round(executed_cases * 100.0 / total_cases, 1) if total_cases else None,
+        "executed_cases": executed_cases, "total_cases": total_cases,
+        "defect_rate": round(defect_count * 100.0 / executed_cases, 1) if executed_cases else None,
+        "defect_count": defect_count,
+        "formulas": {"test_progress": "결과가 있는 테스트 케이스 수 ÷ 등록된 활성 테스트 케이스 수 × 100",
+                     "defect_rate": "등록 결함 수(반려 제외) ÷ 실행된 테스트 케이스 수 × 100"},
+    }
     return jsonify({
+        "ax_kpis": ax_kpis, "progress": progress,
         "score": score, "trend": trend, "test_trend": test_trend, "ai_trend": ai_trend, "perf_trend": perf_trend,
         "open_defects_by_severity": defects, "open_findings_by_severity": findings, "recent_jobs": recent_jobs,
         "integrations": integrations_status, "latest_tests": latest_run, "actions": actions[:20],
+    })
+
+
+@bp.get("/projects/<int:pid>/gate")
+def gate_check(pid: int):
+    """배포 승인 통제용 품질 게이트 확인(CI 파이프라인). allow 에 없는 게이트 상태면 passed=false.
+
+    이 결과는 규칙 기반 판정이며, 최종 배포 승인은 사람이 한다(명세 0장 규칙 5)."""
+    require_project(pid)
+    policy = policies.active_policy(pid)
+    if not policy:
+        raise ApiError(400, "NO_POLICY", "활성 품질 정책이 없습니다.")
+    allow = [x.strip().upper() for x in (request.args.get("allow") or "PASS").split(",") if x.strip()]
+    score = scoring.calculate(policy, pid)
+    passed = score["gate_status"] in allow
+    audit.log("GATE_CHECK", "project", pid, pid, {"gate": score["gate_status"], "allow": allow, "passed": passed,
+                                                  "commit_sha": request.args.get("commit_sha")})
+    return jsonify({
+        "project_id": pid, "gate_status": score["gate_status"], "passed": passed, "allow": allow,
+        "total_score": score["total_score"], "policy_version": score["policy_version"],
+        "reasons": score["gate_reasons"], "measured": score["counts"]["measured"], "metrics": score["counts"]["metrics"],
+        "calculated_at": score["calculated_at"],
     })
 
 

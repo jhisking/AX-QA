@@ -87,7 +87,10 @@ class AICaseResult:
     expected_text: str | None = None
     metrics: list[AIMetricResult] = field(default_factory=list)
     trace_ref: str | None = None
-    tags: list[str] = field(default_factory=list)   # pii, unauthorized_action 등 위험 분류
+    tags: list[str] = field(default_factory=list)   # attack(레드팀 공격), pii, unauthorized_action 등 위험 분류
+    latency_ms: float | None = None   # 응답 지연(운영 품질)
+    cost: float | None = None         # 질의 1건 모델 비용(공급자 단위, 예: USD)
+    tokens: int | None = None         # 사용 토큰 수
 
 
 @dataclass
