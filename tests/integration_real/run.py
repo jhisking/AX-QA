@@ -54,7 +54,7 @@ class Client:
             h["Content-Type"] = "application/json"
         req = urllib.request.Request(self.base + "/api/v1" + path, data=data, method=method, headers=h)
         try:
-            with self.opener.open(req, timeout=120) as r:
+            with self.opener.open(req, timeout=600) as r:
                 payload = r.read()
         except urllib.error.HTTPError as e:
             raise ApiError(e.code, e.read().decode("utf-8", "replace")[:800]) from None
@@ -258,7 +258,8 @@ class Suite:
         from opentelemetry.sdk.trace.export import SimpleSpanProcessor
         from opentelemetry.trace import Status, StatusCode
         provider = TracerProvider(resource=Resource.create({"openinference.project.name": "axqa-real", "service.name": "rag-app"}))
-        provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=f"{self.a.phoenix}/v1/traces")))
+        key_header = {"authorization": f"Bearer {self.a.phoenix_key}"} if self.a.phoenix_key else {}
+        provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=f"{self.a.phoenix}/v1/traces", headers=key_header)))
         tracer = provider.get_tracer("axqa-real")
         for n in range(8):
             with tracer.start_as_current_span("llm-call") as span:
@@ -271,6 +272,10 @@ class Suite:
                     span.set_status(Status(StatusCode.ERROR, "timeout"))
         provider.force_flush()
         i = self.integ("PHOENIX", endpoint=self.a.phoenix, config={"phoenix_project": "axqa-real", "collect_hours": 1})
+        if self.a.phoenix_key:  # 인증 사용 Phoenix: 키 없이는 연결 실패로 판정돼야 한다
+            r = self.c.post(f"/integrations/{i['id']}/test-connection")
+            assert r["status"] == "ERROR", r
+            self.c.call("PUT", f"/integrations/{i['id']}", {"secret": self.a.phoenix_key})
         self.connect(i)
 
         def collected():
@@ -304,15 +309,39 @@ class Suite:
         return f"테스트 메일·초대 메일 수신(mailpit), 초대 수락 → 로그인 {me['username']}"
 
     def webhook(self):
-        """프로젝트 Webhook → mailpit 대신 AX-QA 가 받을 수 있는 수신기가 없으므로 결함 이벤트의 발송 이력(outbox)으로 확인."""
-        self.c.put(f"/projects/{self.pid}", {"settings": {"webhook_url": f"{self.a.mailpit}/api/v1/info", "webhook_events": ["DEFECT_CRITICAL"]}})
-        self.c.post(f"/projects/{self.pid}/defects", {"title": "실도구 치명 결함", "severity": "CRITICAL"})
+        """프로젝트 Webhook: 로컬 수신 서버로 실제 HTTP 발송·HMAC 서명을 확인한다(메신저 Incoming Webhook 대용)."""
+        import hashlib
+        import hmac
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        got = []
 
-        def sent():
-            rows = [o for o in self.c.get("/system/outbox") if o["channel"] == "WEBHOOK"]
-            return rows[0] if rows and rows[0]["status"] in ("SENT", "PENDING") and rows[0]["attempts"] >= 1 else None
-        row = wait_until(sent, 60, 2, "Webhook 발송 시도")
-        return f"Webhook {row['status']} (시도 {row['attempts']}회, 오류 {row['last_error'] or '-'})"
+        class Hook(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                got.append((body, self.headers.get("X-AXQA-Signature")))
+                self.send_response(200)
+                self.end_headers()
+        srv = HTTPServer(("127.0.0.1", 0), Hook)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            self.c.put(f"/projects/{self.pid}", {"settings": {"webhook_url": f"http://127.0.0.1:{srv.server_port}/hook",
+                                                              "webhook_events": ["DEFECT_CRITICAL"], "webhook_secret": "ci-hook-secret"}})
+            self.c.post(f"/projects/{self.pid}/defects", {"title": "실도구 치명 결함", "severity": "CRITICAL"})
+            wait_until(lambda: got, 60, 1, "Webhook 수신")
+            body, sig = got[0]
+            expected = "sha256=" + hmac.new(b"ci-hook-secret", body, hashlib.sha256).hexdigest()
+            payload = json.loads(body)
+            assert sig == expected, (sig, expected)
+            assert payload["event_type"] == "DEFECT_CRITICAL" and "실도구 치명 결함" in payload["text"], payload
+            row = wait_until(lambda: next((o for o in self.c.get("/system/outbox") if o["channel"] == "WEBHOOK" and o["status"] == "SENT"), None),
+                             30, 1, "발송 이력 SENT")
+            return f"수신·서명 검증 성공, 발송 이력 #{row['id']} SENT"
+        finally:
+            srv.shutdown()
 
     def ldap(self):
         import ldap3
@@ -339,7 +368,7 @@ class Suite:
 
     def ollama(self):
         self.c.put("/system/llm", {"enabled": True, "provider": "ollama", "base_url": self.a.ollama, "model": self.a.ollama_model,
-                                   "internal": True, "timeout_sec": 300})
+                                   "internal": True, "timeout_sec": 600, "max_requests_per_minute": 0})
         t = self.c.post("/system/llm/test")
         assert t["ok"], t
         self.c.put(f"/projects/{self.pid}", {"settings": {"copilot_enabled": True}})
@@ -382,6 +411,7 @@ def main() -> int:
     ap.add_argument("--sonar-password", default="admin")
     ap.add_argument("--zap")
     ap.add_argument("--phoenix")
+    ap.add_argument("--phoenix-key", help="인증 사용 Phoenix 의 API 키(또는 PHOENIX_ADMIN_SECRET)")
     ap.add_argument("--mailpit")
     ap.add_argument("--smtp-port", type=int, default=1025)
     ap.add_argument("--ldap")

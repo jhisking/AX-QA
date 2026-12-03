@@ -125,14 +125,15 @@ class PhoenixAdapter(ToolAdapter):
 
     def test_connection(self, ctx: IntegrationContext) -> ConnectionResult:
         headers = {"Authorization": f"Bearer {ctx.secret}"} if ctx.secret else {}
-        status, _ = http_request(f"{ctx.endpoint}/healthz", headers)
-        if status >= 400:
-            status, _ = http_request(f"{ctx.endpoint}/v1/projects", headers)
+        # /healthz 는 인증 없이도 200 이므로, 실제 수집에 쓰는 REST API(/v1/projects)까지 확인한다.
+        # (Phoenix 2026-11 이후 Docker 이미지는 인증이 기본 활성화 → API 키 필요)
+        status, _ = http_request(f"{ctx.endpoint}/v1/projects?limit=1", headers)
         if status in (401, 403):
-            return ConnectionResult("ERROR", "인증 실패: API 키를 확인하세요.")
+            return ConnectionResult("ERROR", "인증 실패: Phoenix 가 인증을 사용합니다. API 키(또는 시스템 키)를 입력하세요."
+                                    if not ctx.secret else "인증 실패: API 키를 확인하세요.")
         if status >= 400:
             return ConnectionResult("ERROR", f"Phoenix 응답 오류 HTTP {status}")
-        return ConnectionResult("CONNECTED", "Phoenix 연결 성공")
+        return ConnectionResult("CONNECTED", "Phoenix 연결 성공(REST API 인증 확인)")
 
     def collect(self, ctx: IntegrationContext) -> tuple[IngestResult, bytes]:
         """GET /v1/projects/{project}/spans (Phoenix REST API) — 최근 N시간 span 의 지연·오류·토큰을 집계한다."""

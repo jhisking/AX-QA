@@ -318,8 +318,12 @@ class _Phoenix(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path.startswith("/healthz"):
-            body = b"OK"
+        if self.path.startswith("/v1/projects?"):
+            if self.headers.get("Authorization") != "Bearer phx-key":
+                self.send_response(401)
+                self.end_headers()
+                return
+            body = b'{"data": []}'
         elif self.path.startswith("/v1/projects/rag-app/spans"):
             cursor = "c2" if "cursor=" not in self.path else None
             base = 0 if cursor else 2
@@ -344,6 +348,9 @@ def test_phoenix_span_collect(app, admin, project):
         pid = project["id"]
         ph = add_integration(admin, pid, "PHOENIX", endpoint=f"http://127.0.0.1:{server.server_port}",
                              config={"phoenix_project": "rag-app"})
+        r = admin.post(f"/api/v1/integrations/{ph['id']}/test-connection").json
+        assert r["status"] == "ERROR" and "API 키" in r["message"]  # /healthz 만으로 연결 성공 처리하지 않음
+        admin.put(f"/api/v1/integrations/{ph['id']}", {"secret": "phx-key"})
         assert admin.post(f"/api/v1/integrations/{ph['id']}/test-connection").json["status"] == "CONNECTED"
         job = admin.post(f"/api/v1/integrations/{ph['id']}/collect", {}).json
         drain(app)

@@ -27,6 +27,10 @@ jobs:
       phoenix:
         image: arizephoenix/phoenix:latest
         ports: ["6006:6006"]
+        env:
+          PHOENIX_ENABLE_AUTH: "true"
+          PHOENIX_SECRET: "axqa-ci-phoenix-secret-0123456789abcdef"
+          PHOENIX_ADMIN_SECRET: "axqa-ci-phoenix-admin-0123456789abcdef"
       mailpit:
         image: axllent/mailpit:latest
         ports: ["1025:1025", "8025:8025"]
@@ -108,7 +112,7 @@ jobs:
           python tests/integration_real/run.py --base http://127.0.0.1:8080 --admin-password "$AXQA_PW" \
             --workspaces "$(realpath "$WS")" --python "$(which python)" \
             --sonar http://127.0.0.1:9000 --sonar-password "$SONAR_PW" --zap http://127.0.0.1:8090 \
-            --phoenix http://127.0.0.1:6006 --mailpit http://127.0.0.1:8025 --smtp-port 1025 \
+            --phoenix http://127.0.0.1:6006 --phoenix-key "axqa-ci-phoenix-admin-0123456789abcdef" --mailpit http://127.0.0.1:8025 --smtp-port 1025 \
             --ldap ldap://127.0.0.1:389 --ollama http://127.0.0.1:11434 --report "$RUNNER_TEMP/integration-real-report.json"
 
       - name: Collect logs
