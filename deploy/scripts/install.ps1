@@ -13,11 +13,11 @@ if (Get-Command py -ErrorAction SilentlyContinue) { $Py = "py" } else { $Py = "p
 
 Write-Host "[1/4] 파일 복사 -> $AppDir"
 New-Item -ItemType Directory -Force -Path $AppDir, $DataDir, "$DataDir\workspace" | Out-Null
-Copy-Item -Recurse -Force "$Here\axqa", "$Here\requirements.txt" $AppDir
+Copy-Item -Recurse -Force "$Here\axqa", "$Here\requirements.txt", "$Here\requirements-ldap.txt" $AppDir
 
 Write-Host "[2/4] 가상환경·의존성 설치(오프라인)"
 & $Py -m venv "$AppDir\.venv"
-& "$AppDir\.venv\Scripts\pip.exe" install --no-index --find-links "$Here\wheels" -r "$AppDir\requirements.txt"
+& "$AppDir\.venv\Scripts\pip.exe" install --no-index --find-links "$Here\wheels" -r "$AppDir\requirements.txt" -r "$AppDir\requirements-ldap.txt"
 
 Write-Host "[3/4] 설정·DB 초기화"
 if (-not (Test-Path "$DataDir\axqa.env")) {

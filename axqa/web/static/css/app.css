@@ -177,3 +177,10 @@ path.series-line { fill: none; }
 details summary { cursor: pointer; color: var(--accent); }
 .actions select, .actions input { width: auto; }
 .project-select label { white-space: nowrap; }
+
+/* v0.3: OTP 등록·초대·긴 문자열 */
+ol.steps { padding-left: 20px; margin: 0 0 10px; }
+ol.steps li { margin: 4px 0; }
+pre.wrap, .wrap { white-space: pre-wrap; word-break: break-all; }
+.pre-wrap { white-space: pre-wrap; }
+.filters input[size] { width: auto; }

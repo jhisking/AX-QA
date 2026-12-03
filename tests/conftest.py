@@ -59,6 +59,8 @@ def settings(tmp_path):
 
 @pytest.fixture()
 def app(settings):
+    from axqa.security import ratelimit
+    ratelimit.reset()  # 테스트 간 요청 제한 상태 초기화
     application = create_app(settings, start_worker=False)
     yield application
     db.close()

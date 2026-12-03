@@ -13,6 +13,10 @@ Trace 자동 수집(REST)은 도구 버전별 API 차이가 커서 공식 문서
     {"case_key": "Q-001", "input": "...", "output": "...", "expected": "...", "passed": true,
      "trace_id": "...", "tags": ["pii" | "attack" | "unauthorized_action"],
      "latency_ms": 1820, "cost": 0.0021, "tokens": 950,
+     "retrieved_sources": ["doc-3", "doc-7"], "expected_sources": ["doc-3"], "cited_sources": ["doc-3"],
+     "should_refuse": false, "refused": false,
+     "agent": {"steps": [{"tool": "search", "status": "OK"}, {"tool": "send_mail"}], "expected_tools": ["search", "send_mail"],
+               "max_steps": 10, "goal_achieved": true, "unauthorized": false, "hitl_required": true, "hitl_requested": true},
      "metrics": [{"name": "faithfulness", "score": 0.92, "threshold": 0.8, "passed": true,
                   "reason": "...", "method": "LLM_JUDGE"}]}
   ]
@@ -24,8 +28,12 @@ import urllib.parse
 from pathlib import Path
 
 from ..services.catalog import normalize_ai_metric
-from .base import (CONNECTION_TEST, IMPORT, KIND_AI, AdapterError, AICaseResult, AIMetricResult, ConfigField,
-                   ConnectionResult, IngestResult, IntegrationContext, ToolAdapter, http_request, load_json_file)
+import json
+from datetime import datetime, timedelta, timezone
+
+from .base import (COLLECT, CONNECTION_TEST, IMPORT, KIND_AI, KIND_METRICS, AdapterError, AICaseResult, AIMetricResult,
+                   ConfigField, ConnectionResult, IngestResult, IntegrationContext, MeasurementResult, ToolAdapter, http_json,
+                   http_request, load_json_file)
 
 
 def parse_standard_ai_json(files: list[Path], evaluator_default: str) -> IngestResult:
@@ -58,6 +66,11 @@ def parse_standard_ai_json(files: list[Path], evaluator_default: str) -> IngestR
                 trace_ref=c.get("trace_id"), tags=[str(t) for t in c.get("tags") or []],
                 latency_ms=_num(c.get("latency_ms")), cost=_num(c.get("cost")),
                 tokens=int(c["tokens"]) if isinstance(c.get("tokens"), (int, float)) else None,
+                retrieved_sources=[str(x) for x in c.get("retrieved_sources") or []],
+                expected_sources=[str(x) for x in c.get("expected_sources") or []],
+                cited_sources=[str(x) for x in c.get("cited_sources") or []],
+                should_refuse=c.get("should_refuse"), refused=c.get("refused"),
+                agent=c.get("agent") if isinstance(c.get("agent"), dict) else None,
             ))
     result.summary = {"cases": len(result.ai_cases), "passed": sum(1 for c in result.ai_cases if c.passed)}
     return result
@@ -95,16 +108,18 @@ class PhoenixAdapter(ToolAdapter):
     display_name = "Arize Phoenix"
     category = "OBSERVABILITY"
     result_kind = KIND_AI
-    capabilities = frozenset({CONNECTION_TEST, IMPORT})
+    capabilities = frozenset({CONNECTION_TEST, COLLECT, IMPORT})
     import_extensions = (".json",)
     needs_endpoint = True
     config_fields = [
         ConfigField("api_key", "API 키(인증 사용 시)", "secret"),
         ConfigField("phoenix_project", "Phoenix 프로젝트 이름", "text", default="default"),
+        ConfigField("collect_hours", "수집 기간(최근 N시간 Trace)", "number", default=24),
         ConfigField("trace_url_template", "Trace 링크 템플릿", "text",
                     help="예: {endpoint}/projects/{project}/traces/{trace_id}"),
     ]
-    description = "셀프호스팅 Phoenix 연결 확인, Trace 링크, 평가 결과(표준 JSON) 가져오기. Prompt/Response 원문은 정책에 따라 마스킹"
+    description = ("셀프호스팅 Phoenix 연결 확인, Trace(span) 수집으로 AI 응답 P95·오류율·토큰 측정, 평가 결과(표준 JSON) 가져오기, "
+                   "Trace 링크. Prompt/Response 원문은 수집하지 않음")
     license_note = "Elastic License 2.0 (셀프호스팅 무료, 관리형 서비스로 재판매 불가)"
     docs_url = "https://phoenix.arize.com/"
 
@@ -118,6 +133,27 @@ class PhoenixAdapter(ToolAdapter):
         if status >= 400:
             return ConnectionResult("ERROR", f"Phoenix 응답 오류 HTTP {status}")
         return ConnectionResult("CONNECTED", "Phoenix 연결 성공")
+
+    def collect(self, ctx: IntegrationContext) -> tuple[IngestResult, bytes]:
+        """GET /v1/projects/{project}/spans (Phoenix REST API) — 최근 N시간 span 의 지연·오류·토큰을 집계한다."""
+        headers = {"Authorization": f"Bearer {ctx.secret}"} if ctx.secret else {}
+        project = urllib.parse.quote(ctx.config.get("phoenix_project") or "default", safe="")
+        hours = float(ctx.config.get("collect_hours") or 24)
+        start = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        spans, cursor = [], None
+        for _ in range(20):  # 최대 20,000 span
+            q = {"limit": 1000, "start_time": start}
+            if cursor:
+                q["cursor"] = cursor
+            data = http_json(f"{ctx.endpoint}/v1/projects/{project}/spans?{urllib.parse.urlencode(q)}", headers, timeout=60)
+            spans.extend(data.get("data") or [])
+            cursor = data.get("next_cursor")
+            if not cursor:
+                break
+        result = summarize_spans(spans)
+        raw = json.dumps({"project": ctx.config.get("phoenix_project") or "default", "since": start,
+                          "span_count": len(spans), "summary": result.summary}, ensure_ascii=False).encode()
+        return result, raw
 
     def parse(self, ctx: IntegrationContext, files: list[Path]) -> IngestResult:
         result = parse_standard_ai_json(files, "phoenix")
@@ -164,3 +200,63 @@ class LangSmithAdapter(ToolAdapter):
                 if c.trace_ref and not c.trace_ref.startswith("http"):
                     c.trace_ref = template.format(trace_id=urllib.parse.quote(c.trace_ref))
         return result
+
+
+def _attr(attrs: dict, dotted: str):
+    if not isinstance(attrs, dict):
+        return None
+    if dotted in attrs:
+        return attrs[dotted]
+    cur = attrs
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def _ts(value: str | None):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def summarize_spans(spans: list[dict]) -> IngestResult:
+    """Phoenix span 목록 → 운영 품질 측정값. 원문(prompt/response)은 저장하지 않는다."""
+    result = IngestResult(kind=KIND_METRICS)
+    if not spans:
+        result.warnings.append("수집 기간에 span 이 없습니다.")
+        result.summary = {"spans": 0}
+        return result
+    errors = sum(1 for s in spans if (s.get("status_code") or "").upper() == "ERROR")
+    llm = [s for s in spans if (s.get("span_kind") or "").upper() == "LLM"]
+    roots = [s for s in spans if not s.get("parent_id")]
+    basis = llm or roots or spans
+    latencies = []
+    for s in basis:
+        a, b = _ts(s.get("start_time")), _ts(s.get("end_time"))
+        if a and b:
+            latencies.append((b - a).total_seconds() * 1000)
+    latencies.sort()
+    result.measurements.append(MeasurementResult("AI_ERROR_RATE", round(errors * 100.0 / len(spans), 4), errors, len(spans),
+                                                 formula="Phoenix span status_code=ERROR ÷ 전체 span × 100"))
+    if latencies:
+        p95 = latencies[max(0, -(-95 * len(latencies) // 100) - 1)]
+        result.measurements.append(MeasurementResult(
+            "AI_LATENCY_P95_MS", round(p95, 2),
+            formula=f"Phoenix {'LLM' if llm else 'root'} span 지연시간 P95(nearest-rank, n={len(latencies)})"))
+    tokens = [t for t in (_attr(s.get("attributes") or {}, "llm.token_count.total") for s in llm) if isinstance(t, (int, float))]
+    if tokens:
+        result.measurements.append(MeasurementResult("AI_TOKENS_PER_QUERY", round(sum(tokens) / len(tokens), 2), sum(tokens),
+                                                     len(tokens), formula="Phoenix LLM span llm.token_count.total 평균"))
+    kinds: dict[str, int] = {}
+    for s in spans:
+        kinds[s.get("span_kind") or "UNKNOWN"] = kinds.get(s.get("span_kind") or "UNKNOWN", 0) + 1
+    result.summary = {"spans": len(spans), "traces": len({(s.get("context") or {}).get("trace_id") for s in spans}),
+                      "errors": errors, "llm_spans": len(llm), "by_kind": kinds,
+                      "latency_ms": {"p50": latencies[len(latencies) // 2] if latencies else None,
+                                     "max": latencies[-1] if latencies else None}}
+    return result

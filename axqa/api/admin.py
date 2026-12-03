@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 from .. import __version__, db
 from ..security import passwords, rbac
-from ..services import audit, llm, users
+from ..services import audit, channels, ldap_auth, llm, maintenance, sysconfig, users
 from .common import ApiError, Body, current_user, paginate, require_platform
 
 bp = Blueprint("admin", __name__)
@@ -50,14 +50,25 @@ def create_user():
     import re
     if not re.match(r"^[A-Za-z0-9._-]{3,50}$", username):
         raise ApiError(400, "VALIDATION_FAILED", "사용자 ID 는 영문·숫자·._- 3~50자입니다.")
+    send_invite = bool((request.get_json(silent=True) or {}).get("invite"))
+    if send_invite and not email:
+        raise ApiError(400, "VALIDATION_FAILED", "초대 메일을 보내려면 이메일이 필요합니다.")
     temp = password or passwords.generate_password()
     try:
         uid = users.create_user(username, display_name, temp, email, roles, must_change=True)
     except users.AuthError as exc:
         raise ApiError(400, exc.code, exc.message) from None
-    audit.log("USER_CREATE", "user", uid, detail={"username": username, "platform_roles": roles})
+    audit.log("USER_CREATE", "user", uid, detail={"username": username, "platform_roles": roles, "invite": send_invite})
     out = users.public_user(db.one("SELECT * FROM users WHERE id = ?", [uid]))
-    if not password:
+    if send_invite:
+        token = users.create_invite(uid, require_platform("user.manage")["id"])
+        link = channels.public_url(f"/#/invite/{token}")
+        queued = channels.enqueue_email(email, "[AX-QA] 계정 초대", f"{display_name}님, AX-QA Platform 계정({username})이 만들어졌습니다.\n\n"
+                                        f"아래 링크에서 72시간 안에 비밀번호를 설정하세요.\n{link}\n")
+        out["invite_sent"] = bool(queued)
+        if not queued:
+            out["invite_link"] = link  # SMTP 미설정 시 관리자가 직접 전달
+    elif not password:
         out["temporary_password"] = temp  # 생성 응답에서 한 번만 보여준다
     return jsonify(out), 201
 
@@ -140,6 +151,14 @@ def put_llm():
         data["timeout_sec"] = b.int("timeout_sec", min_value=5, max_value=600)
     if b.has("temperature"):
         data["temperature"] = b.float("temperature")
+    for key in ("cost_per_1k_input", "cost_per_1k_output"):
+        if b.has(key):
+            data[key] = max(0.0, b.float(key) or 0.0)
+    if b.has("max_requests_per_minute"):
+        data["max_requests_per_minute"] = b.int("max_requests_per_minute", min_value=0, max_value=10000)
+    for key in ("fallback_model", "fallback_base_url"):
+        if b.has(key):
+            data[key] = b.str(key, max_len=300) or ""
     if b.has("api_key"):
         data["api_key"] = b.str("api_key", max_len=500)
     data["clear_api_key"] = b.bool("clear_api_key")
@@ -208,3 +227,139 @@ def system_status():
         "allow_external_llm": settings.allow_external_llm,
         "users": db.scalar("SELECT COUNT(*) FROM users"), "projects": db.scalar("SELECT COUNT(*) FROM projects WHERE deleted_at IS NULL"),
     })
+
+
+@bp.post("/users/<int:uid>/reset-mfa")
+def reset_mfa(uid: int):
+    require_platform("user.manage")
+    if not db.one("SELECT id FROM users WHERE id = ?", [uid]):
+        raise ApiError(404, "NOT_FOUND", "사용자를 찾을 수 없습니다.")
+    users.mfa_disable(uid, by_admin=True)
+    return jsonify({"ok": True})
+
+
+@bp.post("/users/<int:uid>/invite")
+def resend_invite(uid: int):
+    admin = require_platform("user.manage")
+    row = db.one("SELECT * FROM users WHERE id = ?", [uid])
+    if not row or not row["email"]:
+        raise ApiError(400, "VALIDATION_FAILED", "이메일이 등록된 사용자만 초대할 수 있습니다.")
+    token = users.create_invite(uid, admin["id"])
+    link = channels.public_url(f"/#/invite/{token}")
+    queued = channels.enqueue_email(row["email"], "[AX-QA] 계정 초대(재발송)", f"아래 링크에서 72시간 안에 비밀번호를 설정하세요.\n{link}\n")
+    return jsonify({"invite_sent": bool(queued), **({} if queued else {"invite_link": link})})
+
+
+# ---------- 보안 정책 ----------
+@bp.get("/system/security")
+def get_security():
+    require_platform("system.manage")
+    from .auth import security_settings
+    return jsonify(security_settings())
+
+
+@bp.put("/system/security")
+def put_security():
+    user = require_platform("system.manage")
+    from .auth import security_settings
+    b = Body()
+    cfg = security_settings()
+    if b.has("mfa_required_for_admins"):
+        cfg["mfa_required_for_admins"] = b.bool("mfa_required_for_admins")
+    for key in ("rate_limit_per_min", "login_rate_limit_per_min"):
+        if b.has(key):
+            cfg[key] = b.int(key, min_value=0, max_value=100000)
+    b.check()
+    if cfg["mfa_required_for_admins"] and not user.get("mfa_enabled"):
+        raise ApiError(400, "MFA_REQUIRED", "본인 계정에 2단계 인증을 먼저 설정한 뒤 관리자 MFA 필수를 켜세요.")
+    sysconfig.put("security", cfg, user["id"])
+    audit.log("SECURITY_POLICY_UPDATE", "system_settings", "security", detail=cfg)
+    return jsonify(cfg)
+
+
+# ---------- 알림 채널(SMTP) ----------
+@bp.get("/system/smtp")
+def get_smtp():
+    require_platform("system.manage")
+    return jsonify(channels.smtp_public())
+
+
+@bp.put("/system/smtp")
+def put_smtp():
+    user = require_platform("system.manage")
+    data = request.get_json(silent=True) or {}
+    try:
+        cfg = channels.save_smtp({k: data.get(k) for k in ("enabled", "host", "port", "security", "username", "from_addr",
+                                                          "public_base_url", "password")}, user["id"])
+    except ValueError as exc:
+        raise ApiError(400, "VALIDATION_FAILED", str(exc)) from None
+    audit.log("SMTP_UPDATE", "system_settings", "smtp", detail={k: v for k, v in cfg.items()})
+    return jsonify(cfg)
+
+
+@bp.post("/system/smtp/test")
+def test_smtp():
+    user = require_platform("system.manage")
+    to = (request.get_json(silent=True) or {}).get("to") or user.get("email")
+    if not to:
+        raise ApiError(400, "VALIDATION_FAILED", "받는 주소(to)가 필요합니다.")
+    try:
+        channels.send_email(channels.smtp_config(), to, "[AX-QA] 메일 발송 테스트", "AX-QA Platform 메일 설정이 정상입니다.")
+    except Exception as exc:
+        return jsonify({"ok": False, "message": f"{exc.__class__.__name__}: {exc}"[:300]})
+    return jsonify({"ok": True, "message": f"{to} 로 발송했습니다."})
+
+
+@bp.get("/system/outbox")
+def outbox():
+    require_platform("system.manage")
+    return jsonify(db.query("SELECT id, channel, target, event_type, subject, status, attempts, last_error, created_at, sent_at "
+                            "FROM notification_outbox ORDER BY id DESC LIMIT 200"))
+
+
+# ---------- LDAP ----------
+@bp.get("/system/ldap")
+def get_ldap():
+    require_platform("system.manage")
+    return jsonify(ldap_auth.public_config())
+
+
+@bp.put("/system/ldap")
+def put_ldap():
+    user = require_platform("system.manage")
+    data = request.get_json(silent=True) or {}
+    roles = data.get("default_platform_roles")
+    if roles is not None and (not isinstance(roles, list) or "PLATFORM_ADMIN" in roles):
+        raise ApiError(400, "VALIDATION_FAILED", "기본 역할에 PLATFORM_ADMIN 은 지정할 수 없습니다.")
+    try:
+        cfg = ldap_auth.save(data, user["id"])
+    except ldap_auth.LdapError as exc:
+        raise ApiError(400, "VALIDATION_FAILED", str(exc)) from None
+    audit.log("LDAP_UPDATE", "system_settings", "ldap", detail=cfg)
+    return jsonify(cfg)
+
+
+@bp.post("/system/ldap/test")
+def test_ldap():
+    require_platform("system.manage")
+    try:
+        return jsonify({"ok": True, "message": ldap_auth.test_connection(ldap_auth.config())})
+    except ldap_auth.LdapError as exc:
+        return jsonify({"ok": False, "message": str(exc)})
+
+
+# ---------- 유지보수(보존 기간 파기 등) ----------
+@bp.post("/system/maintenance/run")
+def run_maintenance():
+    require_platform("system.manage")
+    result = maintenance.run(force=True)
+    return jsonify(result)
+
+
+@bp.get("/system/llm/usage")
+def llm_usage():
+    require_platform("system.manage")
+    return jsonify(db.query(
+        "SELECT substr(created_at, 1, 7) AS month, model, COUNT(*) AS calls, SUM(ok) AS ok_calls, SUM(fallback) AS fallback_calls, "
+        "SUM(COALESCE(tokens_in,0)) AS tokens_in, SUM(COALESCE(tokens_out,0)) AS tokens_out, ROUND(SUM(COALESCE(cost,0)), 4) AS cost "
+        "FROM llm_usage GROUP BY month, model ORDER BY month DESC, calls DESC LIMIT 100"))

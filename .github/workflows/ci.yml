@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: pip install -r requirements-dev.txt -r requirements-ldap.txt
       - uses: actions/setup-node@v4
         if: matrix.python == '3.12'
         with:

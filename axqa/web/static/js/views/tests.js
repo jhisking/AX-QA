@@ -75,7 +75,7 @@ export async function renderSuites(view, parts, ctx) {
       { label: '중요도', render: (c) => badge(c.priority) }, { label: '필수', render: (c) => (c.mandatory ? '필수' : '-') },
       { label: '방식', key: 'automation_type' }, { label: '외부 키', render: (c) => html`<span class="mono small clip">${c.external_key || '-'}</span>` },
       { label: '최근 결과', render: (c) => badge(c.last_result || 'NOT_RUN') },
-      { label: '', render: (c) => (canManage ? html`<button class="btn sm" data-edit="${c.id}">수정</button> <button class="btn sm danger" data-del="${c.id}">삭제</button>` : '') },
+      { label: '', render: (c) => html`${canManage ? html`<button class="btn sm" data-edit="${c.id}">수정</button> <button class="btn sm danger" data-del="${c.id}">삭제</button> ` : ''}${ctx.can('copilot.use') ? html`<button class="btn sm" data-tdata="${c.id}">AI 테스트 데이터</button>` : ''}` },
     ], cases)}</div>` : ''}`);
 
   const caseFields = (c = {}) => [
@@ -115,6 +115,10 @@ export async function renderSuites(view, parts, ctx) {
     if (r) { toast(`${r.created}건 등록${r.errors.length ? `, 오류 ${r.errors.length}건: ${r.errors.slice(0, 3).map((e) => `${e.row}행 ${e.message}`).join('; ')}` : ''}`, r.errors.length ? 'warn' : 'ok'); renderSuites(view, parts, ctx); }
   });
   box.querySelector('#manual-run')?.addEventListener('click', () => manualRun(suite, cases, ctx));
+  on(box, '[data-tdata]', 'click', async (_e, b) => {
+    b.disabled = true;
+    try { await suggestionView(await api.post('/copilot/test-data', { test_case_id: Number(b.dataset.tdata) }), ctx); } catch (e) { showError(e); } finally { b.disabled = false; }
+  });
 }
 
 async function manualRun(suite, cases, ctx) {

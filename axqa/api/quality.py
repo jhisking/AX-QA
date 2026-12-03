@@ -79,8 +79,12 @@ def _score(pid: int) -> dict | None:
     env_id = arg_int("environment_id")
     if env_id and not db.one("SELECT id FROM environments WHERE id = ? AND project_id = ?", [env_id, pid]):
         raise ApiError(400, "VALIDATION_FAILED", "프로젝트의 환경이 아닙니다.")
+    integ = arg_int("integration_id")
+    if integ and not db.one("SELECT id FROM tool_integrations WHERE id = ? AND project_id = ?", [integ, pid]):
+        raise ApiError(400, "VALIDATION_FAILED", "프로젝트의 도구 연계가 아닙니다.")
     return scoring.calculate(policy, pid, request.args.get("period_start") or None,
-                             request.args.get("period_end") or None, env_id)
+                             request.args.get("period_end") or None, env_id, integ,
+                             (request.args.get("commit_sha") or "").strip()[:64] or None)
 
 
 @bp.get("/projects/<int:pid>/dashboard")
@@ -93,7 +97,8 @@ def dashboard(pid: int):
         "SELECT r.id, r.completed_at, s.name AS suite, SUM(tr.result_status = 'PASS') AS passed, "
         "SUM(tr.result_status IN ('FAIL','ERROR')) AS failed, COUNT(tr.id) AS total FROM test_runs r "
         "LEFT JOIN test_suites s ON s.id = r.suite_id LEFT JOIN test_results tr ON tr.test_run_id = r.id "
-        "WHERE r.project_id = ? GROUP BY r.id ORDER BY r.id DESC LIMIT 20", [pid])[::-1]
+        "WHERE r.project_id = ?" + (" AND s.test_type = ?" if request.args.get("test_type") else "") +
+        " GROUP BY r.id ORDER BY r.id DESC LIMIT 20", [pid] + ([request.args["test_type"]] if request.args.get("test_type") else []))[::-1]
     ai_trend = db.query(
         "SELECT metric_code, value, measured_at FROM measurements WHERE project_id = ? AND metric_code IN "
         "('AI_PASS_RATE','FAITHFULNESS','HALLUCINATION_RATE','ANSWER_RELEVANCY','CONTEXT_PRECISION','CONTEXT_RECALL',"
@@ -101,8 +106,10 @@ def dashboard(pid: int):
     perf_trend = db.query(
         "SELECT metric_code, value, measured_at FROM measurements WHERE project_id = ? AND metric_code IN "
         "('PERF_P95_MS','PERF_ERROR_RATE') ORDER BY id DESC LIMIT 60", [pid])[::-1]
+    sev = request.args.get("severity")
     defects = db.query("SELECT severity, COUNT(*) AS n FROM defects WHERE project_id = ? AND deleted_at IS NULL "
-                       "AND status NOT IN ('VERIFIED','CLOSED','REJECTED') GROUP BY severity", [pid])
+                       "AND status NOT IN ('VERIFIED','CLOSED','REJECTED')" + (" AND severity = ?" if sev else "") +
+                       " GROUP BY severity", [pid] + ([sev] if sev else []))
     findings = db.query("SELECT severity, COUNT(*) AS n FROM findings WHERE project_id = ? AND status = 'OPEN' "
                         "GROUP BY severity", [pid])
     recent_jobs = db.query(
@@ -133,7 +140,8 @@ def dashboard(pid: int):
     ax_kpis = []
     for code in AX_KPIS:
         name, _area, direction, unit = catalog.METRICS[code][:4]
-        m = scoring.measured_value(code, direction, pid, start, None, env_id)
+        m = scoring.measured_value(code, direction, pid, start, None, env_id, arg_int("integration_id"),
+                                   (request.args.get("commit_sha") or "").strip() or None)
         ax_kpis.append({"metric_code": code, "metric_name": name, "unit": unit,
                         "value": m["value"] if m else None, "denominator": m["denominator"] if m else None})
     total_cases = db.scalar("SELECT COUNT(*) FROM test_cases tc JOIN test_suites s ON s.id = tc.suite_id WHERE s.project_id = ? "
@@ -324,3 +332,54 @@ def download_report(rid: int):
     audit.log("REPORT_DOWNLOAD", "report", rid, row["project_id"], {"sha256": ev["sha256"]})
     return send_file(evidence.storage().path(ev["storage_key"]), mimetype=ev["mime_type"], as_attachment=True,
                      download_name=ev["file_name"])
+
+
+# ---------- 품질 계획서(명세 4.3) ----------
+@bp.get("/projects/<int:pid>/quality-plans")
+def list_plans(pid: int):
+    require_project(pid)
+    return jsonify(db.query(
+        "SELECT q.*, e.file_name, e.sha256, u.display_name AS created_by_name, a.display_name AS approved_by_name "
+        "FROM quality_plans q LEFT JOIN evidence e ON e.id = q.evidence_id LEFT JOIN users u ON u.id = q.created_by "
+        "LEFT JOIN users a ON a.id = q.approved_by WHERE q.project_id = ? ORDER BY q.version DESC", [pid]))
+
+
+@bp.post("/projects/<int:pid>/quality-plans")
+def create_plan(pid: int):
+    """품질 계획서 새 버전 등록(multipart: title, summary, change_reason, file). 승인 전까지 DRAFT."""
+    require_project(pid, "policy.manage")
+    user = current_user()
+    title = (request.form.get("title") or "").strip()[:200]
+    reason = (request.form.get("change_reason") or "").strip()[:1000]
+    if not title or not reason:
+        raise ApiError(400, "VALIDATION_FAILED", "제목과 변경 사유는 필수입니다.")
+    eid = None
+    f = request.files.get("file")
+    if f and f.filename:
+        from pathlib import Path
+        tmp = evidence.tmp_path()
+        f.save(tmp)
+        try:
+            eid = evidence.store(pid, "PROJECT", pid, Path(f.filename).name, tmp, user["id"], classification="INTERNAL",
+                                 description=f"품질 계획서: {title}")
+        finally:
+            tmp.unlink(missing_ok=True)
+    version = (db.scalar("SELECT MAX(version) FROM quality_plans WHERE project_id = ?", [pid]) or 0) + 1
+    qid = db.insert("quality_plans", {"project_id": pid, "title": title, "version": version, "status": "DRAFT",
+                                      "summary": (request.form.get("summary") or "")[:8000] or None, "change_reason": reason,
+                                      "evidence_id": eid, "created_by": user["id"], "created_at": db.utcnow()})
+    audit.log("QUALITY_PLAN_CREATE", "quality_plan", qid, pid, {"version": version, "title": title, "evidence_id": eid})
+    return jsonify(db.one("SELECT * FROM quality_plans WHERE id = ?", [qid])), 201
+
+
+@bp.post("/quality-plans/<int:qid>/approve")
+def approve_plan(qid: int):
+    row = load_owned("quality_plans", qid, "policy.approve")
+    if row["status"] != "DRAFT":
+        raise ApiError(400, "INVALID_STATE", "DRAFT 상태의 계획서만 승인할 수 있습니다.")
+    user = current_user()
+    with db.transaction():
+        db.execute("UPDATE quality_plans SET status = 'RETIRED' WHERE project_id = ? AND status = 'APPROVED'", [row["project_id"]])
+        db.update("quality_plans", qid, {"status": "APPROVED", "approved_by": user["id"], "approved_at": db.utcnow()})
+        audit.log("QUALITY_PLAN_APPROVE", "quality_plan", qid, row["project_id"], {"version": row["version"]})
+    return jsonify(db.one("SELECT * FROM quality_plans WHERE id = ?", [qid]))

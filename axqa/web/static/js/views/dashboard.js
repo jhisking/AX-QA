@@ -27,13 +27,16 @@ export async function renderOverview(view, _parts, ctx) {
   on(view, '[data-pick]', 'click', (e, a) => { e.preventDefault(); ctx.setProject(Number(a.dataset.pick)); ctx.go('dashboard'); });
 }
 
+const TEST_TYPES = ['FUNCTIONAL', 'API', 'UI', 'INTEGRATION', 'REGRESSION', 'PERFORMANCE', 'SECURITY', 'DATA', 'LLM', 'RAG', 'AGENT'];
+
 export async function renderDashboard(view, _parts, ctx) {
   const pid = ctx.project.id;
-  const envs = await api.get(`/projects/${pid}/environments`);
-  const filters = { period_start: '', environment_id: '' };
+  const [envs, tools] = await Promise.all([api.get(`/projects/${pid}/environments`), api.get(`/projects/${pid}/integrations`)]);
+  const filters = { period_start: '', environment_id: '', integration_id: '', commit_sha: '', test_type: '', severity: '' };
 
   async function draw() {
-    const params = { period_start: filters.period_start, environment_id: filters.environment_id };
+    const params = { period_start: filters.period_start, environment_id: filters.environment_id, integration_id: filters.integration_id,
+      commit_sha: filters.commit_sha, test_type: filters.test_type, severity: filters.severity };
     const d = await api.get(`/projects/${pid}/dashboard${qs(params)}`);
     const s = d.score;
     mount(view, html`
@@ -45,6 +48,15 @@ export async function renderDashboard(view, _parts, ctx) {
           ${ctx.can('report.generate') ? html`<button class="btn" id="snap">스냅샷 저장</button>` : ''}
         </div>
       </div>
+      <div class="filters" aria-label="상세 필터">
+        <select id="f-tool" aria-label="도구"><option value="">전체 도구</option>${tools.map((t) => html`<option value="${t.id}">${t.display_name} (${t.tool_type})</option>`)}</select>
+        <input id="f-commit" placeholder="커밋 SHA(앞부분)" value="${filters.commit_sha}" aria-label="커밋" size="14">
+        <select id="f-type" aria-label="테스트 유형"><option value="">전체 테스트 유형</option>${TEST_TYPES.map((t) => html`<option value="${t}">${t}</option>`)}</select>
+        <select id="f-sev" aria-label="결함 심각도"><option value="">전체 심각도</option>${['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((t) => html`<option value="${t}">${t}</option>`)}</select>
+        <button class="btn" id="f-apply">적용</button>
+        ${filters.integration_id || filters.commit_sha || filters.test_type || filters.severity ? html`<button class="btn ghost" id="f-clear">필터 해제</button>` : ''}
+      </div>
+      ${filters.integration_id || filters.commit_sha ? html`<p class="notice">도구·커밋 필터가 적용된 점수입니다. 해당 측정값만으로 계산하며 저장된 공식 점수와 다를 수 있습니다.</p>` : ''}
       ${s ? scoreSection(s) : html`<div class="notice warn">품질 정책을 먼저 승인하세요. <a href="#/policy">품질 정책</a></div>`}
       <div class="card"><h3>AX 핵심 지표 <span class="small muted">최신 측정값 · 미측정은 N/A</span></h3>
         <div class="grid-4 ax-kpis">${d.ax_kpis.map((k) => html`<div class="kpi"><span class="label">${k.metric_name}</span>
@@ -89,6 +101,20 @@ export async function renderDashboard(view, _parts, ctx) {
       draw().catch(showError);
     });
     fe.addEventListener('change', () => { filters.environment_id = fe.value; draw().catch(showError); });
+    view.querySelector('#f-tool').value = filters.integration_id;
+    view.querySelector('#f-type').value = filters.test_type;
+    view.querySelector('#f-sev').value = filters.severity;
+    view.querySelector('#f-apply').addEventListener('click', () => {
+      filters.integration_id = view.querySelector('#f-tool').value;
+      filters.commit_sha = view.querySelector('#f-commit').value.trim();
+      filters.test_type = view.querySelector('#f-type').value;
+      filters.severity = view.querySelector('#f-sev').value;
+      draw().catch(showError);
+    });
+    view.querySelector('#f-clear')?.addEventListener('click', () => {
+      Object.assign(filters, { integration_id: '', commit_sha: '', test_type: '', severity: '' });
+      draw().catch(showError);
+    });
     view.querySelector('#snap')?.addEventListener('click', async () => {
       try { await api.post(`/projects/${pid}/quality-snapshots${qs(params)}`); toast('스냅샷을 저장했습니다.'); draw(); } catch (e) { showError(e); }
     });
@@ -124,6 +150,7 @@ export function metricTable(metrics) {
     { label: '지표', render: (m) => html`<strong>${m.metric_name}</strong><br><span class="mono muted">${m.metric_code}</span>${m.mandatory ? html` ${badge('HOLD', '필수')}` : ''}` },
     { label: '값', cls: 'num', render: (m) => (m.value === null ? badge('N/A') : `${fmtNum(m.value, 2)} ${m.unit || ''}`) },
     { label: '분자/분모', cls: 'num', render: (m) => (m.denominator ? `${fmtNum(m.numerator, 2)} / ${fmtNum(m.denominator, 2)}` : '-') },
+    { label: '95% 신뢰구간', cls: 'nowrap', render: (m) => (m.ci95 ? html`${fmtNum(m.ci95[0], 1)} ~ ${fmtNum(m.ci95[1], 1)}${m.small_sample ? html` ${badge('WARN', `표본 ${m.sample_size}`)}` : ''}` : '-') },
     { label: '목표/경고/차단', cls: 'nowrap', render: (m) => `${m.target} / ${m.warning} / ${m.blocking} (${m.direction === 'HIGHER' ? '↑' : '↓'})` },
     { label: '판정', render: (m) => badge(m.status) },
     { label: '점수', cls: 'num', render: (m) => fmtNum(m.score) },

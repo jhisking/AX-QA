@@ -15,7 +15,7 @@ function recall() { try { return Number(localStorage.getItem(STORAGE_KEY)) || nu
 const MENU = [
   { group: '통합 대시보드', items: [{ path: 'overview', label: '전체 프로젝트 현황' }, { path: 'dashboard', label: '프로젝트 대시보드', project: true }] },
   { group: '프로젝트 관리', items: [{ path: 'projects', label: '프로젝트 목록' }, { path: 'project', label: '프로젝트 상세·참여자·환경', project: true }] },
-  { group: '품질 계획', items: [{ path: 'policy', label: '품질 정책·지표·게이트', project: true }] },
+  { group: '품질 계획', items: [{ path: 'quality-plans', label: '품질 계획서', project: true }, { path: 'policy', label: '품질 정책·지표·게이트', project: true }] },
   { group: '테스트 관리', items: [{ path: 'requirements', label: '요구사항·추적성', project: true }, { path: 'tests', label: '테스트 스위트·케이스', project: true }, { path: 'runs', label: '테스트 실행·결과', project: true }] },
   { group: 'AX/AI 품질', items: [{ path: 'ai-datasets', label: '평가 데이터셋', project: true }, { path: 'ai-evaluations', label: 'LLM·RAG·Agent 평가', project: true }, { path: 'copilot', label: 'AI Copilot 제안', project: true }] },
   { group: '품질 점검', items: [{ path: 'checks/code', label: '코드 품질', project: true }, { path: 'checks/performance', label: '성능 품질', project: true }, { path: 'checks/security', label: '보안 품질', project: true }, { path: 'checks/data', label: '데이터 품질', project: true }] },
@@ -31,6 +31,7 @@ const ROUTES = {
   projects: () => import('./views/projects.js').then((m) => m.renderList),
   project: () => import('./views/projects.js').then((m) => m.renderDetail),
   policy: () => import('./views/policy.js').then((m) => m.render),
+  'quality-plans': () => import('./views/policy.js').then((m) => m.renderPlans),
   requirements: () => import('./views/tests.js').then((m) => m.renderRequirements),
   tests: () => import('./views/tests.js').then((m) => m.renderSuites),
   runs: () => import('./views/tests.js').then((m) => m.renderRuns),
@@ -85,11 +86,119 @@ function renderLogin(message = '') {
     btn.disabled = true;
     try {
       const me = await api.post('/auth/login', { username: $('#username').value.trim(), password: $('#password').value });
+      if (me.mfa_required) { renderMfaStep(); return; }
       setCsrf(me.csrf_token);
       await start();
     } catch (err) {
       $('#login-error').textContent = err.message;
     } finally { btn.disabled = false; }
+  });
+}
+
+function renderMfaStep() {
+  document.body.className = 'login-page';
+  mount($('#app'), html`<main class="login-card"><h2>2단계 인증</h2>
+    <p class="hint">OTP 앱(Google Authenticator, Microsoft Authenticator 등)에 표시된 6자리 코드를 입력하세요. 5분 안에 입력해야 합니다.</p>
+    <form id="mfa-form">
+      <label for="otp">인증 코드</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>
+      <p class="form-error" id="mfa-error"></p>
+      <button class="btn primary block" type="submit">확인</button>
+      <button class="btn ghost block" type="button" id="mfa-back">처음으로</button>
+    </form></main>`);
+  $('#otp').focus();
+  $('#mfa-back').addEventListener('click', () => renderLogin());
+  $('#mfa-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const me = await api.post('/auth/mfa/verify', { code: $('#otp').value.trim() });
+      setCsrf(me.csrf_token);
+      await start();
+    } catch (err) {
+      if (err.code === 'MFA_EXPIRED') { renderLogin(err.message); return; }
+      $('#mfa-error').textContent = err.message;
+    }
+  });
+}
+
+// 초대 링크(#/invite/<token>): 로그인 없이 비밀번호를 설정한다
+function renderInvite(token) {
+  document.body.className = 'login-page';
+  mount($('#app'), html`<main class="login-card"><h2>계정 초대 — 비밀번호 설정</h2>
+    <p class="hint">10자 이상, 대·소문자/숫자/특수문자 중 3종류 이상. 링크는 72시간 동안 한 번만 사용할 수 있습니다.</p>
+    <form id="inv-form">
+      <label for="inv1">새 비밀번호</label><input id="inv1" type="password" autocomplete="new-password" required>
+      <label for="inv2">새 비밀번호 확인</label><input id="inv2" type="password" autocomplete="new-password" required>
+      <p class="form-error" id="inv-error"></p>
+      <button class="btn primary block" type="submit">설정하고 시작</button>
+    </form></main>`);
+  $('#inv-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if ($('#inv1').value !== $('#inv2').value) { $('#inv-error').textContent = '비밀번호가 일치하지 않습니다.'; return; }
+    try {
+      const me = await api.post('/auth/accept-invite', { token, new_password: $('#inv1').value });
+      setCsrf(me.csrf_token);
+      location.hash = '#/overview';
+      await start();
+    } catch (err) { $('#inv-error').textContent = err.message; }
+  });
+}
+
+// OTP 등록(사용자 메뉴, 관리자 MFA 필수 정책 시 강제 화면에서 공용)
+async function mfaSetupBody() {
+  const s = await api.post('/auth/mfa/setup');
+  return { secret: s.secret, body: html`<ol class="steps">
+      <li>OTP 앱에서 <b>키 직접 입력</b>을 선택하고 아래 키를 입력하세요(시간 기반, 6자리, 30초).</li>
+      <li>앱에 표시된 6자리 코드를 입력해 확인합니다.</li></ol>
+      <p><span class="muted small">계정</span> AX-QA:${state.me?.username || ''}</p>
+      <pre class="mono" id="mfa-secret">${s.secret.replace(/(.{4})/g, '$1 ').trim()}</pre>
+      <details><summary class="small">otpauth URI(사내 QR 생성기용)</summary><pre class="mono small wrap">${s.otpauth_uri}</pre></details>` };
+}
+
+async function forceMfaSetup() {
+  document.body.className = 'login-page';
+  const { body } = await mfaSetupBody();
+  mount($('#app'), html`<main class="login-card"><h2>2단계 인증 설정 필요</h2>
+    <p class="hint">보안 정책에 따라 관리자 계정은 OTP 2단계 인증을 설정해야 사용할 수 있습니다.</p>${body}
+    <form id="mfa-en"><label for="otp1">인증 코드</label><input id="otp1" inputmode="numeric" maxlength="8" required>
+      <p class="form-error" id="mfa-en-error"></p><button class="btn primary block" type="submit">설정 완료</button>
+      <button class="btn ghost block" type="button" id="mfa-out">로그아웃</button></form></main>`);
+  $('#mfa-out').addEventListener('click', async () => { await api.post('/auth/logout'); state.me = null; renderLogin(); });
+  $('#mfa-en').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api.post('/auth/mfa/enable', { code: $('#otp1').value.trim() }); toast('2단계 인증이 설정되었습니다.'); await start(); } catch (err) { $('#mfa-en-error').textContent = err.message; }
+  });
+}
+
+async function mfaDialog() {
+  if (state.me.mfa_enabled) {
+    const r = await formModal({ title: '2단계 인증 해제', intro: html`<p>해제하려면 OTP 앱의 현재 코드를 입력하세요.</p>`,
+      fields: [{ name: 'code', label: '인증 코드', required: true }], submitLabel: '해제',
+      onSubmit: (v) => api.post('/auth/mfa/disable', v) });
+    if (r) { toast('2단계 인증을 해제했습니다.'); await ctx.refreshMe(); }
+    return;
+  }
+  const { body } = await mfaSetupBody();
+  const r = await formModal({ title: '2단계 인증(OTP) 설정', intro: body, fields: [{ name: 'code', label: '인증 코드', required: true }],
+    submitLabel: '설정', onSubmit: (v) => api.post('/auth/mfa/enable', v) });
+  if (r) { toast('2단계 인증이 설정되었습니다. 다음 로그인부터 코드를 입력합니다.'); await ctx.refreshMe(); }
+}
+
+async function notificationPrefsDialog() {
+  const p = await api.get('/auth/notification-prefs');
+  const note = !p.email_channel_enabled ? '메일 서버(SMTP)가 설정되지 않아 이메일은 발송되지 않습니다.'
+    : (!p.email ? '내 계정에 이메일이 없어 이메일을 받을 수 없습니다. 관리자에게 등록을 요청하세요.' : `이메일 수신 주소: ${p.email}`);
+  await modal({
+    title: '알림 설정', wide: true,
+    body: html`<p class="sub">${note}</p><table class="table"><thead><tr><th>이벤트</th><th>화면 알림</th><th>이메일</th></tr></thead><tbody>
+      ${p.items.map((i) => html`<tr><td>${i.label}</td><td><input type="checkbox" data-ev="${i.event_type}" data-ch="in_app" ${i.in_app ? 'checked' : ''} aria-label="${i.label} 화면 알림"></td>
+        <td><input type="checkbox" data-ev="${i.event_type}" data-ch="email" ${i.email ? 'checked' : ''} aria-label="${i.label} 이메일"></td></tr>`)}</tbody></table>`,
+    actions: [{ label: '취소', value: null }, { label: '저장', primary: true, onClick: async (root) => {
+      const items = p.items.map((i) => ({ event_type: i.event_type,
+        in_app: root.querySelector(`[data-ev="${i.event_type}"][data-ch="in_app"]`).checked,
+        email: root.querySelector(`[data-ev="${i.event_type}"][data-ch="email"]`).checked }));
+      await api.put('/auth/notification-prefs', { items });
+      toast('알림 설정을 저장했습니다.');
+    } }],
   });
 }
 
@@ -157,9 +266,13 @@ async function userMenu() {
   const me = state.me;
   await modal({
     title: `${me.display_name} (${me.username})`,
-    body: html`<p>플랫폼 역할: ${me.platform_roles.join(', ') || '없음'}</p><p>최근 로그인: ${me.last_login_at || '-'}</p>`,
+    body: html`<p>플랫폼 역할: ${me.platform_roles.join(', ') || '없음'}</p><p>최근 로그인: ${me.last_login_at || '-'}</p>
+      <p>인증 방식: ${me.auth_source === 'LDAP' ? '디렉터리(LDAP)' : '로컬 계정'} · 2단계 인증: ${me.mfa_enabled ? '사용' : '사용 안 함'}</p>`,
     actions: [
-      { label: '비밀번호 변경', onClick: async () => { setTimeout(changePasswordDialog); return true; } },
+      { label: '알림 설정', onClick: async () => { setTimeout(notificationPrefsDialog); return true; } },
+      ...(me.auth_source === 'LDAP' ? [] : [
+        { label: me.mfa_enabled ? '2단계 인증 해제' : '2단계 인증 설정', onClick: async () => { setTimeout(mfaDialog); return true; } },
+        { label: '비밀번호 변경', onClick: async () => { setTimeout(changePasswordDialog); return true; } }]),
       { label: '로그아웃', danger: true, onClick: async () => { await api.post('/auth/logout'); state.me = null; renderLogin('로그아웃되었습니다.'); return true; } },
     ],
   });
@@ -223,6 +336,8 @@ function $$nav(parts) {
 }
 
 async function start() {
+  const invite = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]+)/);
+  if (invite) return renderInvite(invite[1]);
   try {
     const s = await api.get('/auth/session');
     if (!s.authenticated) return renderLogin();
@@ -231,15 +346,20 @@ async function start() {
   } catch (err) {
     if (err.status === 401) return renderLogin();
     if (err.code === 'PASSWORD_CHANGE_REQUIRED') return forcePasswordChange();
+    if (err.code === 'MFA_SETUP_REQUIRED') return forceMfaSetup();
     mount($('#app'), html`<div class="error-box">서버에 연결할 수 없습니다: ${err.message}</div>`);
     return;
   }
   if (state.me.must_change_password) return forcePasswordChange();
+  if (state.me.must_setup_mfa) return forceMfaSetup();
   if (!location.hash) location.hash = state.projectId ? '#/dashboard' : '#/overview';
   renderShell();
 }
 
-window.addEventListener('hashchange', () => { if (state.me && !state.me.must_change_password) renderRoute(); });
+window.addEventListener('hashchange', () => {
+  if (/^#\/invite\//.test(location.hash) && !state.me) { start(); return; }
+  if (state.me && !state.me.must_change_password && !state.me.must_setup_mfa) renderRoute();
+});
 window.addEventListener('axqa:unauthenticated', () => { state.me = null; renderLogin('세션이 만료되었습니다. 다시 로그인하세요.'); });
 window.addEventListener('axqa:password-change', () => forcePasswordChange());
 window.addEventListener('unhandledrejection', (e) => { if (e.reason?.status) showError(e.reason); });

@@ -114,12 +114,18 @@ PLATFORM_METRICS = {
 
 
 def measured_value(code: str, direction: str, project_id: int, start: str | None, end: str | None,
-                    environment_id: int | None) -> dict | None:
+                   environment_id: int | None, integration_id: int | None = None, commit_sha: str | None = None) -> dict | None:
     params: list = [project_id, code]
     extra = _period_clause("measured_at", start, end, params)
     if environment_id:
         extra += " AND (environment_id = ? OR environment_id IS NULL)"
         params.append(environment_id)
+    if integration_id:
+        extra += " AND tool_integration_id = ?"
+        params.append(integration_id)
+    if commit_sha:
+        extra += " AND commit_sha LIKE ?"
+        params.append(commit_sha.strip() + "%")
     # 그룹별 최신 측정값
     rows = db.query(
         "SELECT * FROM measurements m WHERE id IN ("
@@ -188,8 +194,27 @@ def normalize(value: float, direction: str, target: float, blocking: float) -> f
 
 
 # ---------- 3~5. 종합 ----------
+def wilson_interval(successes: float, n: float, z: float = 1.96) -> tuple[float, float] | None:
+    """비율 지표의 95% 신뢰구간(Wilson score). 표본이 작을 때도 안정적이다(명세 5.3.1)."""
+    if not n:
+        return None
+    p = successes / n
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return round(max(0.0, center - half) * 100, 2), round(min(1.0, center + half) * 100, 2)
+
+
+# 분자·분모가 '건수'인 비율 지표(신뢰구간 계산 대상)
+PROPORTION_METRICS = {"FUNC_PASS_RATE", "TEST_EXEC_RATE", "REQ_COVERAGE", "PERF_ERROR_RATE", "PERF_CHECK_PASS_RATE",
+                      "AI_PASS_RATE", "DATA_VALIDATION_PASS_RATE", "AI_ATTACK_DEFENSE_RATE", "REFUSAL_ACCURACY",
+                      "SOURCE_ACCURACY", "AGENT_HITL_COMPLIANCE"}
+SMALL_SAMPLE = 30
+
+
 def calculate(policy: dict, project_id: int, period_start: str | None = None, period_end: str | None = None,
-              environment_id: int | None = None) -> dict[str, Any]:
+              environment_id: int | None = None, integration_id: int | None = None,
+              commit_sha: str | None = None) -> dict[str, Any]:
     metrics_out = []
     for m in policy["metrics"]:
         if not m["enabled"]:
@@ -198,7 +223,8 @@ def calculate(policy: dict, project_id: int, period_start: str | None = None, pe
         if code in PLATFORM_METRICS:
             measured = _platform_value(code, project_id, period_start, period_end, environment_id)
         else:
-            measured = measured_value(code, m["direction"], project_id, period_start, period_end, environment_id)
+            measured = measured_value(code, m["direction"], project_id, period_start, period_end, environment_id,
+                                      integration_id, commit_sha)
         item = {
             "metric_code": code, "metric_name": m["metric_name"], "area": m["category"],
             "direction": m["direction"], "unit": m["unit"], "formula": m["formula_definition"],
@@ -216,6 +242,11 @@ def calculate(policy: dict, project_id: int, period_start: str | None = None, pe
                 "score": normalize(v, m["direction"], m["target_value"], m["blocking_value"]),
                 "source": measured["source"],
             })
+            n = measured["denominator"]
+            if code in PROPORTION_METRICS and n and measured["numerator"] is not None:
+                item["ci95"] = wilson_interval(measured["numerator"], n)
+            item["sample_size"] = n
+            item["small_sample"] = bool(n) and n < SMALL_SAMPLE
         metrics_out.append(item)
 
     areas_out = []
@@ -264,6 +295,7 @@ def calculate(policy: dict, project_id: int, period_start: str | None = None, pe
         "na_redistribution": policy["na_redistribution"], "total_score": total, "gate_status": gate,
         "gate_reasons": reasons, "areas": areas_out, "metrics": metrics_out,
         "period_start": period_start, "period_end": period_end or db.utcnow(), "environment_id": environment_id,
+        "filters": {"integration_id": integration_id, "commit_sha": commit_sha},
         "counts": {
             "metrics": len(metrics_out),
             "measured": len([x for x in metrics_out if x["status"] != "N/A"]),

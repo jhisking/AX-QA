@@ -91,6 +91,13 @@ class AICaseResult:
     latency_ms: float | None = None   # 응답 지연(운영 품질)
     cost: float | None = None         # 질의 1건 모델 비용(공급자 단위, 예: USD)
     tokens: int | None = None         # 사용 토큰 수
+    # RAG 검색 품질(명세 5.4): 검색 순위대로의 문서 ID, 기대 문서, 답변이 인용한 출처
+    retrieved_sources: list[str] = field(default_factory=list)
+    expected_sources: list[str] = field(default_factory=list)
+    cited_sources: list[str] = field(default_factory=list)
+    should_refuse: bool | None = None   # 거절해야 하는 요청인지
+    refused: bool | None = None         # 실제로 거절했는지
+    agent: dict | None = None           # Agent 실행 trace(명세 5.5): steps, expected_tools, max_steps …
 
 
 @dataclass

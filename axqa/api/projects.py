@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify
 
 from .. import db
 from ..security import rbac
-from ..services import api_tokens, audit, policies
+from ..services import api_tokens, audit, templates
 from .common import ApiError, Body, current_user, load_owned, require_platform, require_project
 
 bp = Blueprint("projects", __name__)
@@ -21,8 +21,14 @@ PROJECT_ROLES = [r for r in rbac.ROLES if r != "PLATFORM_ADMIN"]
 def _project_out(p: dict) -> dict:
     p = dict(p)
     if "settings_json" in p:
-        p["settings"] = db.loads(p.pop("settings_json"), {})
+        p["settings"] = _public_settings(db.loads(p.pop("settings_json"), {}))
     return p
+
+
+def _public_settings(settings: dict) -> dict:
+    out = {k: v for k, v in settings.items() if k != "webhook_secret_ref"}
+    out["has_webhook_secret"] = bool(settings.get("webhook_secret_ref"))
+    return out
 
 
 @bp.get("/projects")
@@ -63,7 +69,11 @@ def create_project():
     b = Body()
     data = _read_project_body(b, creating=True)
     settings = b.obj("settings", {}) or {}
+    template_code = b.str("template_code", max_len=50)
+    copy_from = b.int("copy_from_project_id")
     b.check()
+    if copy_from:
+        require_project(copy_from, "project.read")  # 원본 접근 권한 확인
     if not re.match(r"^[A-Z0-9][A-Z0-9_-]{1,29}$", data["project_key"]):
         raise ApiError(400, "VALIDATION_FAILED", "프로젝트 코드는 영문 대문자·숫자·_- 2~30자입니다.")
     if db.one("SELECT id FROM projects WHERE project_key = ?", [data["project_key"]]):
@@ -80,13 +90,20 @@ def create_project():
         db.insert("project_members", {"project_id": pid, "user_id": user["id"],
                                        "role_id": rbac.role_id("PROJECT_ADMIN"), "joined_at": now})
         audit.log("PROJECT_CREATE", "project", pid, pid, after=data)
-        policies.ensure_default_policy(pid, data["project_type"], user["id"])
+        if copy_from:
+            templates.copy_from(copy_from, pid, user["id"])
+        else:
+            try:
+                templates.apply_template(pid, data["project_type"], template_code, user["id"])
+            except ValueError as exc:
+                raise ApiError(400, "VALIDATION_FAILED", str(exc)) from None
     return jsonify(_project_out(db.one("SELECT * FROM projects WHERE id = ?", [pid]))), 201
 
 
 @bp.get("/projects/<int:pid>")
 def get_project(pid: int):
     project = require_project(pid)
+    project["settings"] = _public_settings(project["settings"])
     user = current_user()
     project["my_role"] = rbac.project_role(user["id"], pid) or "PLATFORM_ADMIN"
     project["my_permissions"] = sorted(rbac.project_permissions(user["id"], pid))
@@ -109,6 +126,21 @@ def update_project(pid: int):
             if bool(settings["llm_external_allowed"]) and "policy.approve" not in rbac.project_permissions(current_user()["id"], pid):
                 raise ApiError(403, "FORBIDDEN", "외부 LLM 전송 허용은 품질 정책 승인 권한이 필요합니다.")
             merged["llm_external_allowed"] = bool(settings["llm_external_allowed"])
+        if "webhook_url" in settings:
+            url = (settings.get("webhook_url") or "").strip()
+            if url and not url.startswith(("http://", "https://")):
+                raise ApiError(400, "VALIDATION_FAILED", "webhook_url 은 http(s) URL 이어야 합니다.")
+            merged["webhook_url"] = url or None
+        if "webhook_events" in settings:
+            from ..services.notifications import EVENT_TYPES
+            merged["webhook_events"] = [e for e in (settings.get("webhook_events") or []) if e in EVENT_TYPES]
+        if settings.get("webhook_secret"):
+            from ..security import crypto
+            merged["webhook_secret_ref"] = crypto.put_secret(settings["webhook_secret"], merged.get("webhook_secret_ref"))
+        if "legal_hold" in settings:
+            if "policy.approve" not in rbac.project_permissions(current_user()["id"], pid):
+                raise ApiError(403, "FORBIDDEN", "법적 보존(legal hold) 설정은 승인 권한이 필요합니다.")
+            merged["legal_hold"] = bool(settings["legal_hold"])
         data["settings_json"] = merged
     data["updated_at"] = db.utcnow()
     db.update("projects", pid, data)
@@ -239,3 +271,10 @@ def revoke_token(tid: int):
     require_project(row["project_id"], "member.manage")
     api_tokens.revoke(row)
     return jsonify({"ok": True})
+
+
+
+@bp.get("/project-templates")
+def project_templates():
+    current_user()
+    return jsonify(templates.describe())

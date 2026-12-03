@@ -296,6 +296,22 @@ class Worker:
             t = threading.Thread(target=self._loop, name=f"axqa-worker-{i}", daemon=True)
             t.start()
             self._pool.append(t)
+        t = threading.Thread(target=self._housekeeping, name="axqa-housekeeping", daemon=True)
+        t.start()
+        self._pool.append(t)
+
+    def _housekeeping(self) -> None:
+        """외부 알림 발송(5초 주기)과 정기 유지보수(1시간 주기)."""
+        from . import channels, maintenance
+        while not self._stop.is_set():
+            try:
+                channels.process_outbox()
+                maintenance.run()
+            except Exception:
+                log.error("housekeeping error\n%s", traceback.format_exc())
+            finally:
+                db.close()
+            self._stop.wait(5)
 
     def stop(self) -> None:
         self._stop.set()

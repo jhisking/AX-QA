@@ -23,18 +23,21 @@ export async function renderList(view, _parts, ctx) {
     ], rows, { empty: '프로젝트가 없습니다.' })}</div>`);
   on(view, '[data-pick]', 'click', (e, a) => { e.preventDefault(); ctx.setProject(Number(a.dataset.pick)); ctx.go('project'); });
   view.querySelector('#new')?.addEventListener('click', async () => {
+    const templates = await api.get('/project-templates');
     const created = await formModal({
       title: '프로젝트 생성',
-      intro: html`<p class="notice">생성하면 유형에 맞는 <strong>예시 품질 정책</strong>(일반 SI 또는 AX/RAG)이 적용됩니다. 기준값은 반드시 프로젝트에 맞게 검토·승인하세요.</p>`,
+      intro: html`<p class="notice">템플릿을 고르면 <strong>예시 품질 정책·테스트 스위트·환경</strong>이 함께 만들어집니다. 기존 프로젝트를 고르면 그 프로젝트의 정책·요구사항·테스트 케이스를 복제합니다. 기준값은 반드시 프로젝트에 맞게 검토·승인하세요.</p>`,
       fields: [
         { name: 'project_key', label: '프로젝트 코드', required: true, placeholder: 'PRJ2026-01', help: '영문 대문자·숫자·_- (결함 번호 접두사로 사용)' },
         { name: 'name', label: '프로젝트명', required: true },
         { name: 'customer_name', label: '고객사' },
         { name: 'project_type', label: '사업 유형', type: 'select', options: TYPES, value: 'SI', required: true },
         { name: 'start_date', label: '시작일', type: 'date' }, { name: 'end_date', label: '종료일', type: 'date' },
+        { name: 'template_code', label: '템플릿', type: 'select', options: [{ value: '', label: '사업 유형 기본값' }, ...templates.map((t) => ({ value: t.code, label: `${t.name} (${t.suites.join(", ") || "빈 구성"})` }))] },
+        { name: 'copy_from_project_id', label: '기존 프로젝트 복제(선택)', type: 'select', options: [{ value: '', label: '복제하지 않음' }, ...ctx.state.me.projects.map((x) => ({ value: x.id, label: `[${x.project_key}] ${x.name}` }))], help: '선택하면 템플릿 대신 복제합니다.' },
         { name: 'description', label: '설명', type: 'textarea' },
       ],
-      onSubmit: (v) => api.post('/projects', v),
+      onSubmit: (v) => api.post('/projects', { ...v, template_code: v.template_code || undefined, copy_from_project_id: v.copy_from_project_id ? Number(v.copy_from_project_id) : undefined }),
     });
     if (created) { toast('프로젝트를 생성했습니다.'); await ctx.refreshMe(); ctx.setProject(created.id); ctx.go('project'); }
   });
@@ -67,7 +70,35 @@ function overview(el, p, ctx) {
       <dt>AI Copilot</dt><dd>${p.settings.copilot_enabled ? badge('ACTIVE', '사용') : badge('DISABLED', '사용 안 함')}</dd>
       <dt>외부 LLM 전송</dt><dd>${p.settings.llm_external_allowed ? badge('WARN', '허용(마스킹 후)') : badge('ACTIVE', '차단')}</dd>
       <dt>생성</dt><dd>${fmtDate(p.created_at)}</dd>
-    </dl></div>`);
+    </dl></div>
+    <div class="card"><h3>외부 알림·보존 ${canEdit ? html`<button class="btn sm" id="hook">설정</button>` : ''}</h3>
+    <p class="sub">메신저(Mattermost·Rocket.Chat·Teams·Slack 호환) Incoming Webhook 으로 품질 이벤트를 보냅니다. 비밀값을 넣으면 X-AXQA-Signature(HMAC-SHA256) 헤더가 붙습니다.</p>
+    <dl class="kv"><dt>Webhook URL</dt><dd class="mono small">${p.settings.webhook_url || '-'}</dd>
+      <dt>보낼 이벤트</dt><dd>${(p.settings.webhook_events || []).join(', ') || (p.settings.webhook_url ? '전체' : '-')}</dd>
+      <dt>서명 비밀값</dt><dd>${p.settings.has_webhook_secret ? '저장됨' : '-'}</dd>
+      <dt>법적 보존(Legal hold)</dt><dd>${p.settings.legal_hold ? badge('WARN', '설정됨 — 보존 기간이 지나도 증적을 파기하지 않음') : '해제'}</dd></dl></div>`);
+  el.querySelector('#hook')?.addEventListener('click', async () => {
+    const prefs = await api.get('/auth/notification-prefs');
+    const canApprove = ctx.can('policy.approve');
+    const events = new Set(p.settings.webhook_events || []);
+    const r = await formModal({
+      title: '외부 알림·보존 설정', wide: true,
+      intro: canApprove ? '' : html`<p class="notice">법적 보존 설정은 품질 정책 승인 권한이 필요합니다.</p>`,
+      fields: [
+        { name: 'webhook_url', label: 'Webhook URL', value: p.settings.webhook_url, placeholder: 'https://chat.intra/hooks/xxxx', help: '비우면 발송하지 않습니다.' },
+        { name: 'webhook_secret', label: '서명 비밀값(바꿀 때만)', type: 'password' },
+        ...prefs.items.map((i) => ({ name: `ev_${i.event_type}`, label: i.label, type: 'checkbox', checkLabel: '발송', value: events.has(i.event_type) })),
+        ...(canApprove ? [{ name: 'legal_hold', label: '법적 보존', type: 'checkbox', checkLabel: '감사·분쟁 대응으로 증적 파기 중지', value: !!p.settings.legal_hold }] : []),
+      ],
+      onSubmit: (v) => {
+        const settings = { webhook_url: v.webhook_url || '', webhook_events: prefs.items.filter((i) => v[`ev_${i.event_type}`]).map((i) => i.event_type) };
+        if (v.webhook_secret) settings.webhook_secret = v.webhook_secret;
+        if (canApprove && v.legal_hold !== !!p.settings.legal_hold) settings.legal_hold = v.legal_hold;
+        return api.put(`/projects/${p.id}`, { settings });
+      },
+    });
+    if (r) { toast('저장했습니다.'); await ctx.refreshMe(); }
+  });
   el.querySelector('#edit')?.addEventListener('click', async () => {
     const r = await formModal({
       title: '프로젝트 수정',

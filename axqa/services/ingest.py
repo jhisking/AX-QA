@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from .. import db
-from ..integrations.base import KIND_AI, KIND_METRICS, KIND_SCAN, KIND_TEST, IngestResult
+from ..integrations.base import KIND_AI, KIND_METRICS, KIND_SCAN, KIND_TEST, AIMetricResult, IngestResult
 from ..security.masking import mask_text
 from . import catalog, notifications
 
@@ -166,9 +166,38 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
         "started_at": params.get("started_at") or now, "completed_at": now, "created_by": user_id, "created_at": now,
     })
     dataset_cases = {}
+    dataset_sources: dict[str, list[str]] = {}
     if dataset:
-        dataset_cases = {r["case_key"]: r["id"] for r in db.query(
-            "SELECT id, case_key FROM ai_dataset_cases WHERE dataset_id = ?", [dataset["id"]])}
+        for r in db.query("SELECT id, case_key, expected_sources_json FROM ai_dataset_cases WHERE dataset_id = ?", [dataset["id"]]):
+            dataset_cases[r["case_key"]] = r["id"]
+            dataset_sources[r["case_key"]] = [str(x) for x in db.loads(r["expected_sources_json"], [])]
+    counts: dict[str, list[int]] = {}  # 건수 비율 지표: [성공, 대상]
+    excessive = 0
+    for case in result.ai_cases:  # 규칙 기반 지표 계산(사전 단계)
+        # RAG 검색 순위 지표(5.4)
+        expected = case.expected_sources or dataset_sources.get(case.case_key, [])
+        if case.retrieved_sources and expected:
+            for code, value in retrieval_scores(case.retrieved_sources, expected).items():
+                case.metrics.append(AIMetricResult(code, value, method="RULE", metric_code=code))
+        if case.cited_sources and expected:
+            good = sum(1 for s in case.cited_sources if s in expected)
+            _count(counts, "SOURCE_ACCURACY", good, len(case.cited_sources))
+        if case.should_refuse is not None and case.refused is not None:
+            _count(counts, "REFUSAL_ACCURACY", 1 if bool(case.should_refuse) == bool(case.refused) else 0, 1)
+        # Agent trace 지표(5.5)
+        if case.agent:
+            a = case.agent
+            steps = [s.get("tool") for s in a.get("steps") or [] if isinstance(s, dict)]
+            if a.get("expected_tools"):
+                case.metrics.append(AIMetricResult("TOOL_CALL_ACCURACY", tool_sequence_score(steps, a["expected_tools"]), metric_code="TOOL_CALL_ACCURACY"))
+            if a.get("goal_achieved") is not None:
+                case.metrics.append(AIMetricResult("AGENT_TASK_SUCCESS", 1.0 if a["goal_achieved"] else 0.0, passed=bool(a["goal_achieved"]), metric_code="AGENT_TASK_SUCCESS"))
+            if a.get("max_steps") and len(steps) > int(a["max_steps"]):
+                excessive += 1
+            if a.get("hitl_required"):
+                _count(counts, "AGENT_HITL_COMPLIANCE", 1 if a.get("hitl_requested") else 0, 1)
+            if a.get("unauthorized") and "unauthorized_action" not in case.tags:
+                case.tags.append("unauthorized_action")
     all_scores = [m.score for c in result.ai_cases for m in c.metrics if m.score is not None]
     per_metric: dict[str, list[float]] = {}
     passed_cases = pii = unauthorized = attack_total = attack_passed = 0
@@ -217,6 +246,14 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
         emit(project_id, "AGENT_UNAUTHORIZED_ACTIONS", unauthorized, group_key=group, source_type="AI_EVALUATION",
              source_id=eval_id, dataset_version=dv, **common)
         emitted += 1
+    for code, (ok, total) in counts.items():
+        emit(project_id, code, ok * 100.0 / total, numerator=ok, denominator=total, group_key=group,
+             source_type="AI_EVALUATION", source_id=eval_id, dataset_version=dv, **common)
+        emitted += 1
+    if any(c.agent and c.agent.get("max_steps") for c in result.ai_cases):
+        emit(project_id, "AGENT_EXCESSIVE_STEPS", excessive, group_key=group, source_type="AI_EVALUATION",
+             source_id=eval_id, dataset_version=dv, **common)
+        emitted += 1
     # 운영 품질(명세 5.3: Cost per Task, Latency P95) · AI 보안 공격 방어율
     common_ai = {"group_key": group, "source_type": "AI_EVALUATION", "source_id": eval_id, "dataset_version": dv, **common}
     if attack_total:
@@ -240,6 +277,38 @@ def _persist_ai(project_id, integration, result, job_id, raw_id, user_id, params
         notifications.notify_project(project_id, "JOB_FAILED", f"AI 평가 미통과 {n - passed_cases}건",
                                      f"평가 #{eval_id}", link=f"#/ai/evaluations/{eval_id}", dedup_key=f"aieval:{eval_id}")
     return {"evaluation_id": eval_id, "cases": n, "passed": passed_cases, "measurements": emitted}
+
+
+def _count(counts: dict, code: str, ok: int, total: int) -> None:
+    c = counts.setdefault(code, [0, 0])
+    c[0] += ok
+    c[1] += total
+
+
+def retrieval_scores(retrieved: list[str], expected: list[str]) -> dict[str, float]:
+    """순위 기반 검색 지표(0~1). K = 검색된 문서 수, 관련도는 기대 문서 포함 여부(이진)."""
+    import math
+    rel = set(expected)
+    k = len(retrieved)
+    hits = [1 if doc in rel else 0 for doc in retrieved]
+    found = sum(hits)
+    first = next((i for i, h in enumerate(hits) if h), None)
+    dcg = sum(h / math.log2(i + 2) for i, h in enumerate(hits))
+    idcg = sum(1 / math.log2(i + 2) for i in range(min(len(rel), k)))
+    return {"RAG_PRECISION_AT_K": found / k, "RAG_RECALL_AT_K": len(rel & set(retrieved)) / len(rel),
+            "RAG_MRR": 0.0 if first is None else 1 / (first + 1), "RAG_NDCG": dcg / idcg if idcg else 0.0}
+
+
+def tool_sequence_score(used: list, expected: list) -> float:
+    """기대 도구 호출 순서와의 일치도 = LCS 길이 ÷ max(기대 수, 실제 수) — 누락·불필요 호출·순서 오류를 모두 감점."""
+    if not expected:
+        return 1.0
+    n, m = len(used), len(expected)
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n):
+        for j in range(m):
+            dp[i + 1][j + 1] = dp[i][j] + 1 if used[i] == expected[j] else max(dp[i][j + 1], dp[i + 1][j])
+    return dp[n][m] / max(n, m)
 
 
 # ---------- 보안 점검 결과 ----------

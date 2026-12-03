@@ -22,7 +22,10 @@ from ..security.masking import mask
 
 SETTINGS_KEY = "llm_gateway"
 DEFAULTS = {"enabled": False, "provider": "ollama", "base_url": "http://localhost:11434", "model": "",
-            "internal": True, "timeout_sec": 120, "temperature": 0.2, "api_key_ref": None}
+            "internal": True, "timeout_sec": 120, "temperature": 0.2, "api_key_ref": None,
+            # 비용 추적(1,000 토큰당 단가, 공급자 가격 변동 시 갱신) · 요청 제한 · 대체 모델
+            "cost_per_1k_input": 0.0, "cost_per_1k_output": 0.0, "max_requests_per_minute": 30,
+            "fallback_model": "", "fallback_base_url": ""}
 
 
 class LLMError(Exception):
@@ -45,7 +48,8 @@ def public_config() -> dict:
 
 def save_config(data: dict, user_id: int) -> dict:
     cfg = get_config()
-    for key in ("enabled", "provider", "base_url", "model", "internal", "timeout_sec", "temperature"):
+    for key in ("enabled", "provider", "base_url", "model", "internal", "timeout_sec", "temperature",
+                "cost_per_1k_input", "cost_per_1k_output", "max_requests_per_minute", "fallback_model", "fallback_base_url"):
         if key in data:
             cfg[key] = data[key]
     if cfg["provider"] not in ("ollama", "openai_compatible"):
@@ -78,24 +82,18 @@ def check_allowed(settings: Settings, project: dict) -> dict:
     return cfg
 
 
-def chat(cfg: dict, system: str, user: str) -> dict:
-    """마스킹 후 호출한다. 반환: {text, model, masked_items, latency_ms}"""
-    ms, mu = mask(system), mask(user)
-    masked = ms.total + mu.total
-    messages = [{"role": "system", "content": ms.text}, {"role": "user", "content": mu.text}]
+def _call(cfg: dict, model: str, base_url: str, messages: list) -> dict:
     headers = {"Content-Type": "application/json"}
     key = crypto.get_secret(cfg.get("api_key_ref"))
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    base = cfg["base_url"].rstrip("/")
+    base = base_url.rstrip("/")
     if cfg["provider"] == "ollama":
         url = f"{base}/api/chat"
-        body = {"model": cfg["model"], "messages": messages, "stream": False,
-                "options": {"temperature": cfg.get("temperature", 0.2)}}
+        body = {"model": model, "messages": messages, "stream": False, "options": {"temperature": cfg.get("temperature", 0.2)}}
     else:
         url = f"{base}/v1/chat/completions"
-        body = {"model": cfg["model"], "messages": messages, "temperature": cfg.get("temperature", 0.2)}
-    started = time.monotonic()
+        body = {"model": model, "messages": messages, "temperature": cfg.get("temperature", 0.2)}
     try:
         status, raw = http_request(url, headers, "POST", json.dumps(body).encode(), timeout=int(cfg.get("timeout_sec", 120)))
     except AdapterError as exc:
@@ -106,12 +104,54 @@ def chat(cfg: dict, system: str, user: str) -> dict:
         data = json.loads(raw)
         if cfg["provider"] == "ollama":
             text = data["message"]["content"]
+            tin, tout = data.get("prompt_eval_count"), data.get("eval_count")
         else:
             text = data["choices"][0]["message"]["content"]
+            usage = data.get("usage") or {}
+            tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
     except (ValueError, KeyError, IndexError, TypeError):
         raise LLMError("LLM_ERROR", "LLM 응답 형식을 해석할 수 없습니다.") from None
-    return {"text": text, "model": data.get("model") or cfg["model"], "masked_items": masked,
-            "latency_ms": int((time.monotonic() - started) * 1000)}
+    return {"text": text, "model": data.get("model") or model, "tokens_in": tin, "tokens_out": tout}
+
+
+def chat(cfg: dict, system: str, user: str, purpose: str | None = None, project_id: int | None = None) -> dict:
+    """마스킹 후 호출한다. 기본 모델 실패 시 대체 모델(fallback)로 한 번 더 시도한다.
+    반환: {text, model, masked_items, latency_ms, tokens_in, tokens_out, cost, fallback}"""
+    from ..security import ratelimit
+    wait = ratelimit.hit("llm:gateway", int(cfg.get("max_requests_per_minute") or 0))
+    if wait:
+        raise LLMError("LLM_RATE_LIMITED", f"LLM 요청 한도를 넘었습니다. {wait}초 후 다시 시도하세요.")
+    ms, mu = mask(system), mask(user)
+    messages = [{"role": "system", "content": ms.text}, {"role": "user", "content": mu.text}]
+    attempts = [(cfg["model"], cfg["base_url"], False)]
+    if cfg.get("fallback_model"):
+        attempts.append((cfg["fallback_model"], cfg.get("fallback_base_url") or cfg["base_url"], True))
+    last_error = None
+    for model, base_url, is_fallback in attempts:
+        started = time.monotonic()
+        try:
+            res = _call(cfg, model, base_url, messages)
+        except LLMError as exc:
+            last_error = exc
+            _usage(project_id, purpose, cfg, model, None, None, int((time.monotonic() - started) * 1000), False, is_fallback)
+            continue
+        latency = int((time.monotonic() - started) * 1000)
+        cost = None
+        if res["tokens_in"] is not None or res["tokens_out"] is not None:
+            cost = round((res["tokens_in"] or 0) / 1000 * float(cfg.get("cost_per_1k_input") or 0)
+                         + (res["tokens_out"] or 0) / 1000 * float(cfg.get("cost_per_1k_output") or 0), 6)
+        _usage(project_id, purpose, cfg, res["model"], res["tokens_in"], res["tokens_out"], latency, True, is_fallback, cost)
+        return {**res, "masked_items": ms.total + mu.total, "latency_ms": latency, "cost": cost, "fallback": is_fallback}
+    raise last_error
+
+
+def _usage(project_id, purpose, cfg, model, tin, tout, latency, ok, fallback, cost=None) -> None:
+    try:
+        db.insert("llm_usage", {"project_id": project_id, "purpose": purpose, "provider": cfg["provider"], "model": model,
+                                "tokens_in": tin, "tokens_out": tout, "cost": cost, "latency_ms": latency, "ok": ok,
+                                "fallback": fallback, "created_at": db.utcnow()})
+    except Exception:  # 사용량 기록 실패가 기능을 막지 않도록
+        pass
 
 
 def extract_json(text: str):

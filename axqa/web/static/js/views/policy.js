@@ -118,3 +118,45 @@ function readMetrics(box, metrics) {
     mandatory: box.querySelector(`[name=m_${i}]`).checked, enabled: box.querySelector(`[name=e_${i}]`).checked,
   }));
 }
+
+// 품질 계획서(품질보증계획서) 버전 관리: 문서 원본은 증적으로 보관되고 SHA-256 으로 무결성을 확인한다
+export async function renderPlans(view, _parts, ctx) {
+  const pid = ctx.project.id;
+  const rows = await api.get(`/projects/${pid}/quality-plans`);
+  const box = fresh(view);
+  const current = rows.find((r) => r.status === 'APPROVED');
+  mount(box, html`<div class="page-head"><div><h1>품질 계획서</h1>
+      <p>품질보증계획서·시험계획서 등 문서를 버전으로 관리합니다. 새 버전은 DRAFT 로 등록되고, 승인하면 이전 승인본은 RETIRED 로 바뀝니다.</p></div>
+      <div class="actions">${ctx.can('policy.manage') ? html`<button class="btn primary" id="add">+ 새 버전 등록</button>` : ''}</div></div>
+    ${current ? html`<div class="card"><h3>현재 승인본: v${current.version} ${current.title}</h3>
+      <p class="sub">승인 ${current.approved_by_name || ''} ${fmtDate(current.approved_at)}${current.file_name ? html` · 문서 <a href="/api/v1/evidence/${current.evidence_id}/download">${current.file_name}</a>` : ''}</p>
+      ${current.summary ? html`<p class="pre-wrap">${current.summary}</p>` : ''}</div>` : html`<div class="card empty">승인된 품질 계획서가 없습니다.</div>`}
+    <div class="card"><h3>버전 이력</h3>${table([
+      { label: '버전', render: (r) => `v${r.version}` }, { label: '제목', key: 'title' }, { label: '상태', render: (r) => badge(r.status) },
+      { label: '변경 사유', render: (r) => html`<span class="small">${r.change_reason}</span>` },
+      { label: '문서', render: (r) => (r.file_name ? html`<a href="/api/v1/evidence/${r.evidence_id}/download">${r.file_name}</a><br><span class="mono small muted" title="SHA-256">${(r.sha256 || '').slice(0, 16)}…</span>` : '-') },
+      { label: '등록', render: (r) => `${r.created_by_name || ''} ${fmtDate(r.created_at)}` },
+      { label: '승인', render: (r) => (r.approved_at ? `${r.approved_by_name || ''} ${fmtDate(r.approved_at)}` : '-') },
+      { label: '', render: (r) => (r.status === 'DRAFT' && ctx.can('policy.approve') ? html`<button class="btn sm primary" data-approve="${r.id}">승인</button>` : '') },
+    ], rows, { empty: '등록된 계획서가 없습니다.' })}</div>`);
+  const reload = () => renderPlans(view, _parts, ctx);
+  box.querySelector('#add')?.addEventListener('click', async () => {
+    const fields = [
+      { name: 'title', label: '제목', required: true, value: current?.title || '품질보증계획서' },
+      { name: 'change_reason', label: '변경 사유', required: true, placeholder: rows.length ? '예: 2차 범위 변경 반영' : '최초 작성' },
+      { name: 'summary', label: '요약(선택)', type: 'textarea' },
+      { name: 'file', label: '문서 파일(선택)', type: 'file', accept: '.docx,.hwp,.hwpx,.pdf,.xlsx,.pptx,.md' },
+    ];
+    const r = await formModal({ title: '품질 계획서 새 버전', fields, submitLabel: '등록', onSubmit: (v) => {
+      const fd = new FormData();
+      fd.append('title', v.title); fd.append('change_reason', v.change_reason);
+      if (v.summary) fd.append('summary', v.summary);
+      if (v.file?.length) fd.append('file', v.file[0]);
+      return api.upload(`/projects/${pid}/quality-plans`, fd);
+    } });
+    if (r) { toast(`v${r.version} 을 등록했습니다.`); reload(); }
+  });
+  on(box, '[data-approve]', 'click', async (_e, b) => {
+    try { await api.post(`/quality-plans/${b.dataset.approve}/approve`); toast('승인했습니다.'); reload(); } catch (e) { showError(e); }
+  });
+}

@@ -23,7 +23,8 @@ STATIC_DIR = Path(__file__).parent / "web" / "static"
 # CI 토큰으로 호출할 수 있는 API(모두 프로젝트 권한 확인을 거친다)
 TOKEN_PATHS = ("/api/v1/projects/", "/api/v1/integrations/", "/api/v1/jobs", "/api/v1/test-runs/",
                "/api/v1/ai-evaluations/", "/api/v1/reports/")
-PUBLIC_ENDPOINTS = {"/api/v1/auth/login", "/api/v1/auth/session", "/api/v1/health"}
+PUBLIC_ENDPOINTS = {"/api/v1/auth/login", "/api/v1/auth/session", "/api/v1/health", "/api/v1/auth/mfa/verify",
+                    "/api/v1/auth/accept-invite"}
 log = logging.getLogger("axqa")
 
 
@@ -36,6 +37,13 @@ def init_storage(settings: Settings) -> str | None:
     rbac.sync_catalog()
     import os
     return users.ensure_initial_admin(settings.data_dir, os.environ.get("AXQA_ADMIN_PASSWORD"))
+
+
+def _rate_limit(sec: dict, key: str | None = None) -> None:
+    from .security import ratelimit
+    wait = ratelimit.hit(key or f"user:{g.user['id']}", int(sec.get("rate_limit_per_min") or 0))
+    if wait:
+        raise ApiError(429, "TOO_MANY_REQUESTS", f"요청이 너무 많습니다. {wait}초 후 다시 시도하세요.")
 
 
 def create_app(settings: Settings | None = None, start_worker: bool | None = None) -> Flask:
@@ -80,6 +88,8 @@ def create_app(settings: Settings | None = None, start_worker: bool | None = Non
                 raise ApiError(403, "TOKEN_NOT_ALLOWED", "API 토큰으로 사용할 수 없는 API 입니다.")
             g.api_token = token
             g.user = {**user, "username": f"{user['username']} (token:{token['name']})", "must_change_password": 0}
+            from .api.auth import security_settings
+            _rate_limit(security_settings(), f"token:{token['id']}")
             return None
         uid = session.get("uid")
         if uid:
@@ -100,6 +110,12 @@ def create_app(settings: Settings | None = None, start_worker: bool | None = Non
         if g.user["must_change_password"] and request.path not in (
                 "/api/v1/auth/me", "/api/v1/auth/change-password", "/api/v1/auth/logout"):
             raise ApiError(403, "PASSWORD_CHANGE_REQUIRED", "비밀번호를 먼저 변경해야 합니다.")
+        from .api.auth import mfa_setup_required, security_settings
+        if request.path not in ("/api/v1/auth/me", "/api/v1/auth/logout", "/api/v1/auth/mfa/setup",
+                                "/api/v1/auth/mfa/enable", "/api/v1/auth/change-password",
+                                "/api/v1/auth/session") and mfa_setup_required(g.user):
+            raise ApiError(403, "MFA_SETUP_REQUIRED", "관리자 계정은 2단계 인증(OTP)을 먼저 설정해야 합니다.")
+        _rate_limit(security_settings())
         return None
 
     @app.after_request

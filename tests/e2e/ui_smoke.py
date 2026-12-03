@@ -5,12 +5,18 @@
 """
 from __future__ import annotations
 
+import re
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from axqa.security import totp  # noqa: E402
+
+FIXTURES = ROOT / "tests" / "fixtures"
 NEW_PW = "E2e!Qa2026Pass"
 
 
@@ -45,6 +51,7 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         page.fill("[name=project_key]", "E2E")
         page.fill("[name=name]", "E2E 검증 프로젝트")
         page.select_option("[name=project_type]", "AX")
+        page.select_option("[name=template_code]", "AX_RAG")
         page.click(".modal footer .btn.primary")
         page.wait_for_selector("text=개요·설정")
 
@@ -92,7 +99,7 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         page.wait_for_selector("text=다운로드", timeout=30000)
         shot("07-reports")
 
-        routes = ["dashboard", "overview", "project", "project/members", "project/ci", "policy", "requirements", "requirements/trace",
+        routes = ["dashboard", "overview", "project", "project/members", "project/ci", "quality-plans", "policy", "requirements", "requirements/trace",
                   "tests", "runs", "ai-datasets", "ai-evaluations", "copilot", "checks/code", "checks/performance",
                   "checks/security", "checks/data", "defects", "integrations", "jobs", "evidence", "audit",
                   "admin/users", "admin/system", "admin/audit", "notifications"]
@@ -112,6 +119,89 @@ def main(base: str, initial_pw: str, shots: Path | None) -> int:
         body = page.inner_text("#view")
         if "기능 테스트 통과율" not in page.content() or "66.7" not in body and "66.67" not in page.content():
             errors.append("dashboard: 기능 테스트 통과율 값이 표시되지 않음")
+        # 대시보드 상세 필터·신뢰구간
+        page.select_option("#f-type", "FUNCTIONAL")
+        page.click("#f-apply")
+        page.wait_for_selector("#f-clear")
+        page.wait_for_selector("text=95% 신뢰구간", state="attached")
+        page.click("#f-clear")
+        page.wait_for_selector("#f-apply")
+
+        # 품질 계획서 등록·승인(문서 파일 첨부)
+        page.goto(f"{base}/#/quality-plans")
+        page.click("#add")
+        page.fill("[name=change_reason]", "최초 작성")
+        page.set_input_files("[name=file]", str(FIXTURES / "junit.xml"))
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("[data-approve]")
+        page.click("[data-approve]")
+        page.wait_for_selector("text=현재 승인본: v1")
+        shot("08-quality-plans")
+
+        # 프로젝트 외부 알림·법적 보존
+        page.goto(f"{base}/#/project")
+        page.click("#hook")
+        page.fill("[name=webhook_url]", "http://chat.internal/hooks/e2e")
+        page.check("[name=ev_DEFECT_CRITICAL]")
+        page.check("[name=legal_hold]")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("text=http://chat.internal/hooks/e2e")
+        page.wait_for_selector("text=보존 기간이 지나도")
+
+        # 시스템 관리: 보안 정책 저장, 유지보수 실행, 카드 표시
+        page.goto(f"{base}/#/admin/system")
+        for t in ("보안 정책", "메일(SMTP)", "디렉터리(LDAP/AD) 로그인", "LLM 사용량(월별)", "메일·Webhook 발송 이력"):
+            page.wait_for_selector(f"text={t}")
+        page.click("#sec")
+        page.fill("[name=rate_limit_per_min]", "1200")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("text=1200")
+        page.click("#maint")
+        page.wait_for_selector("text=법적 보존으로 제외")
+        shot("09-admin-system")
+
+        # 초대(메일 서버 미설정 → 링크 직접 전달)
+        page.goto(f"{base}/#/admin/users")
+        page.click("#add")
+        page.fill("[name=username]", "e2e-invitee")
+        page.fill("[name=display_name]", "초대 사용자")
+        page.fill("[name=email]", "invitee@test.internal")
+        page.check("[name=invite]")
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector(".modal h3:text-is(\"초대 링크\")")
+        link = re.search(r"/#/invite/[A-Za-z0-9_-]+", page.inner_text(".modal")).group(0)
+        page.click(".modal footer .btn.primary")
+        link = base + link
+        ctx2 = browser.new_context(locale="ko-KR")
+        p2 = ctx2.new_page()
+        p2.on("console", lambda m: errors.append(f"invitee console.{m.type}: {m.text}") if m.type == "error" else None)
+        p2.goto(link)
+        p2.fill("#inv1", "Invitee!Pass2026")
+        p2.fill("#inv2", "Invitee!Pass2026")
+        p2.click("#inv-form button[type=submit]")
+        p2.wait_for_selector(".sidebar")
+        ctx2.close()
+
+        # 2단계 인증 설정 → 로그아웃 → OTP 로그인
+        page.goto(f"{base}/#/overview")
+        page.click("#user-menu")
+        page.click("text=2단계 인증 설정")
+        page.wait_for_selector("#mfa-secret")
+        secret = page.inner_text("#mfa-secret").replace(" ", "")
+        page.fill("[name=code]", totp.now_code(secret))
+        page.click(".modal footer .btn.primary")
+        page.wait_for_selector("text=2단계 인증이 설정되었습니다")
+        page.click("#user-menu")
+        page.click(".modal footer >> text=로그아웃")
+        page.wait_for_selector("#login-form")
+        page.fill("#username", "admin")
+        page.fill("#password", NEW_PW)
+        page.click("#login-form button[type=submit]")
+        page.wait_for_selector("#mfa-form")
+        shot("10-mfa")
+        page.fill("#otp", totp.now_code(secret, time.time() + 30))
+        page.click("#mfa-form button[type=submit]")
+        page.wait_for_selector(".sidebar")
         browser.close()
     for e in errors:
         print("ERROR", e)

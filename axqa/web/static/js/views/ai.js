@@ -167,14 +167,19 @@ export async function renderCopilot(view, _parts, ctx) {
   const rows = await api.get(`/projects/${pid}/suggestions`);
   const box = fresh(view);
   mount(box, html`<div class="page-head"><div><h1>AI Copilot 제안</h1><p>AI 결과는 사람이 검토하기 전까지 '제안'입니다. 결함 종료·심각도 확정·배포 승인은 AI 가 수행하지 않습니다.</p></div>
-    <div class="actions">${ctx.can('copilot.use') ? html`<button class="btn primary" id="report">보고서 요약 초안 생성</button>` : ''}</div></div>
-    <div class="notice">요청 위치: 요구사항(테스트 케이스 초안), 테스트 결과(실패 분석), 결함 상세(원인·분류·유사 결함), 이 화면(보고서 요약). LLM 설정은 시스템 관리 &gt; AI·시스템 설정, 프로젝트 사용 여부는 프로젝트 상세에서 지정합니다.</div>
+    <div class="actions">${ctx.can('copilot.use') ? html`<button class="btn primary" id="report">보고서 요약 초안</button><button class="btn" data-run="metric-change">지표 변화 설명</button><button class="btn" data-run="risk-review">품질 위험·누락 점검</button>` : ''}</div></div>
+    <div class="notice">요청 위치: 요구사항(테스트 케이스 초안), 테스트 케이스(테스트 데이터 후보), 테스트 결과(실패 분석), 결함 상세(원인·분류·유사 결함), 이 화면(보고서 요약·지표 변화 설명·위험 점검). 지표 변화 설명은 대시보드 스냅샷 2개 이상이 필요합니다. LLM 설정은 시스템 관리 &gt; AI·시스템 설정, 프로젝트 사용 여부는 프로젝트 상세에서 지정합니다.</div>
     <div class="card">${table([
       { label: 'ID', render: (s) => html`<a href="#" data-open="${s.id}">#${s.id}</a>` }, { label: '유형', key: 'suggestion_type' },
       { label: '대상', render: (s) => `${s.entity_type || '-'} ${s.entity_id || ''}` }, { label: '상태', render: (s) => badge(s.status) },
-      { label: '모델', render: (s) => s.model_name || '-' }, { label: '마스킹', cls: 'num', key: 'masked_items' }, { label: '생성', render: (s) => fmtDate(s.created_at) },
+      { label: '모델', render: (s) => s.model_name || '-' }, { label: '마스킹', cls: 'num', key: 'masked_items' },
+    { label: '토큰(입/출)', cls: 'num', render: (s) => (s.tokens_in == null ? '-' : `${s.tokens_in}/${s.tokens_out ?? 0}`) }, { label: '생성', render: (s) => fmtDate(s.created_at) },
     ], rows, { empty: '제안 이력이 없습니다.' })}</div>`);
   on(box, '[data-open]', 'click', async (e, a) => { e.preventDefault(); await suggestionView(rows.find((s) => s.id === Number(a.dataset.open)), ctx); renderCopilot(view, _parts, ctx); });
+  on(box, '[data-run]', 'click', async (_e, b) => {
+    b.disabled = true;
+    try { await suggestionView(await api.post(`/copilot/${b.dataset.run}`, { project_id: pid }), ctx); renderCopilot(view, _parts, ctx); } catch (err) { showError(err); } finally { b.disabled = false; }
+  });
   box.querySelector('#report')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     try { await suggestionView(await api.post('/copilot/report-draft', { project_id: pid }), ctx); renderCopilot(view, _parts, ctx); } catch (err) { showError(err); } finally { e.target.disabled = false; }
@@ -186,6 +191,11 @@ function listBlock(title, items) {
   return html`<h4>${title}</h4><ul class="list-plain">${(Array.isArray(items) ? items : [items]).map((i) => html`<li>${typeof i === 'object' ? JSON.stringify(i) : i}</li>`)}</ul>`;
 }
 
+const RISK_LABELS = {
+  mandatory_not_measured: '필수 지표 미측정', failed_metrics: '기준 미달 지표', requirements_without_tests: '테스트 없는 요구사항',
+  open_critical_defects: '미해결 Critical 결함', integrations_not_connected: '연결 안 된 도구', unapproved_datasets: '미승인 평가 데이터셋',
+};
+
 export async function suggestionView(s, ctx) {
   const c = s.content || {};
   const canReview = ctx.can('copilot.review') && s.status === 'PROPOSED';
@@ -194,9 +204,20 @@ export async function suggestionView(s, ctx) {
   const body = html`
     ${s.status === 'ERROR' ? html`<div class="notice bad">${s.error_message}</div>` : html`<div class="notice">AI 제안(검토 전 참고용) · 모델 ${s.model_name || '-'} · 프롬프트 ${s.prompt_version} · 마스킹 ${s.masked_items}건</div>`}
     ${c.summary || c.headline ? html`<p><strong>${c.summary || c.headline}</strong></p>` : ''}
+    ${s.tokens_in != null ? html`<p class="small muted">토큰 입력 ${s.tokens_in} · 출력 ${s.tokens_out ?? 0}${s.cost ? ` · 비용 ${s.cost}` : ''}</p>` : ''}
     ${c.defect_type ? html`<p>분류: ${c.defect_type} · 제안 심각도: ${badge(c.suggested_severity)} <span class="small muted">${c.severity_reason || ''}</span></p>` : ''}
     ${listBlock('원인 후보', c.likely_causes || c.root_cause_candidates)}${listBlock('확인할 항목', c.next_checks)}${listBlock('조치 제안', c.fix_suggestions)}
-    ${listBlock('주요 내용', c.highlights)}${listBlock('위험', c.risks)}${listBlock('권장 조치', c.recommended_actions)}
+    ${listBlock('주요 내용', c.highlights)}${listBlock('위험', (c.risks || []).filter((x) => typeof x !== 'object'))}${listBlock('권장 조치', c.recommended_actions)}
+    ${c.data_sets?.length ? html`<h4>테스트 데이터 후보 (${c.data_sets.length})</h4>${table([{ label: '분류', key: 'category' },
+      { label: '값', render: (d) => html`<span class="mono small">${JSON.stringify(d.values ?? {})}</span>` }, { label: '기대 결과', render: (d) => d.expected || '-' }, { label: '이유', render: (d) => d.reason || '-' }], c.data_sets)}
+      <p class="small muted">실제 개인정보는 사용하지 마세요. 필요하면 케이스 수정에서 입력 데이터로 옮겨 적습니다.</p>` : ''}
+    ${c.changes ? html`<h4>지표 변화 ${c.total_before != null ? `(종합 ${c.total_before} → ${c.total_after})` : ''}</h4>${c.comparable === false ? html`<p class="notice warn">두 스냅샷의 정책 버전이 달라 직접 비교에 주의하세요.</p>` : ''}
+      ${table([{ label: '지표', key: 'metric' }, { label: '이전', cls: 'num', render: (x) => x.before ?? 'N/A' }, { label: '현재', cls: 'num', render: (x) => x.after ?? 'N/A' },
+        { label: '판정', render: (x) => html`${badge(x.status_before || 'N/A')} → ${badge(x.status_after || 'N/A')}` }, { label: '출처 도구', render: (x) => (x.tools || []).join(', ') || '-' }], c.changes, { empty: '변화 없음' })}` : ''}
+    ${c.explanations?.length ? html`<h4>가능한 원인(AI)</h4>${table([{ label: '지표', key: 'metric' }, { label: '원인 후보', render: (x) => (x.possible_causes || []).join(' / ') }, { label: '확인할 것', render: (x) => x.check || '-' }], c.explanations)}` : ''}
+    ${c.checks ? html`<h4>규칙 기반 점검</h4><dl class="kv">${Object.entries(RISK_LABELS).map(([k, l]) => html`<dt>${l}</dt><dd>${(c.checks[k] || []).length ? (c.checks[k] || []).join(', ') : '없음'}</dd>`)}</dl>` : ''}
+    ${(c.risks || []).some((x) => typeof x === 'object') ? html`<h4>위험 우선순위(AI)</h4>${table([{ label: '항목', key: 'item' }, { label: '우선순위', render: (x) => badge(x.priority === 'HIGH' ? 'FAIL' : x.priority === 'MEDIUM' ? 'WARN' : 'INFO', x.priority) },
+      { label: '이유', render: (x) => x.reason || '-' }, { label: '조치', render: (x) => x.action || '-' }], c.risks.filter((x) => typeof x === 'object'))}` : ''}
     ${c.similar_defects?.length ? html`<h4>유사 결함(텍스트 유사도)</h4>${table([{ label: '결함', render: (d) => html`<a href="#/defects/${d.id}">${d.defect_key}</a> ${d.title}` }, { label: '상태', render: (d) => badge(d.status) }, { label: '유사도', cls: 'num', key: 'similarity' }, { label: '원인', render: (d) => d.root_cause || '-' }], c.similar_defects)}` : ''}
     ${c.cases?.length ? html`<h4>테스트 케이스 초안 (${c.cases.length})</h4>${c.cases.map((tc, i) => html`<div class="card"><label class="check"><input type="checkbox" name="pick_${i}" checked> <strong>${tc.title}</strong> ${badge(tc.priority || 'MEDIUM')}</label>
       <p class="small">사전조건: ${tc.precondition || '-'}<br>절차: ${(tc.steps || []).join(' → ')}<br>입력: ${tc.input_data || '-'}<br>기대결과: ${tc.expected_result || '-'}</p></div>`)}

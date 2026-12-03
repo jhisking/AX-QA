@@ -32,7 +32,7 @@ REPORT_TYPES: dict[str, dict] = {
     "PROJECT_SUMMARY": {"name": "프로젝트 종합 품질 보고서",
                         "sections": ["score", "tests", "failures", "defects", "security", "performance", "ai", "evidence"]},
 }
-FORMATS = ("PDF", "XLSX", "CSV", "JSON")
+FORMATS = ("PDF", "DOCX", "XLSX", "CSV", "JSON")
 
 LIMITATIONS = [
     "점수·기준값은 프로젝트 품질 정책(승인된 버전)에 따른 값이며 보편적인 산업 표준 또는 법적 기준이 아닙니다.",
@@ -69,7 +69,8 @@ def generate(report_id: int) -> dict:
         params = db.loads(report["params_json"], {})
         data = build_data(report["project_id"], report["report_type"], params)
         data["report"] = {"id": report_id, "title": report["title"], "format": report["format"]}
-        renderer = {"JSON": render_json, "CSV": render_csv, "XLSX": render_xlsx, "PDF": render_pdf}[report["format"]]
+        renderer = {"JSON": render_json, "CSV": render_csv, "XLSX": render_xlsx, "PDF": render_pdf,
+                    "DOCX": render_docx}[report["format"]]
         content, ext = renderer(data)
         name = f"{report['report_type'].lower()}_{report['project_id']}_{report_id}.{ext}"
         eid = evidence.store_bytes(report["project_id"], "REPORT", report_id, name, content, report["created_by"],
@@ -403,3 +404,62 @@ def render_pdf(data: dict) -> tuple[bytes, str]:
     return buf.getvalue(), "pdf"
 
 
+
+
+def render_docx(data: dict) -> tuple[bytes, str]:
+    """Word(.docx) 보고서 — 기관 양식에 붙여 편집하기 쉽도록 표 중심으로 만든다(python-docx, MIT)."""
+    from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    doc = Document()
+    section = doc.sections[0]
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width, section.page_height = section.page_height, section.page_width
+    style = doc.styles["Normal"]
+    style.font.name = "맑은 고딕"
+    style.font.size = Pt(9)
+    style.element.rPr.rFonts.set(qn("w:eastAsia"), "맑은 고딕")
+
+    def add_table(header: list, rows: list[list]):
+        table = doc.add_table(rows=1, cols=len(header))
+        table.style = "Table Grid"
+        for i, h in enumerate(header):
+            cell = table.rows[0].cells[i]
+            cell.text = str(h)
+            for run in cell.paragraphs[0].runs:
+                run.bold = True
+        for r in rows:
+            cells = table.add_row().cells
+            for i, v in enumerate(r):
+                cells[i].text = "" if v is None else str(v)
+
+    doc.add_heading(data["report"]["title"], level=0)
+    add_table(["항목", "내용"], _header_rows(data))
+    if data.get("score"):
+        doc.add_heading("영역 점수", level=1)
+        add_table(["영역", "가중치", "점수"], [[a["area_name"], a["weight"], a["score"] if a["score"] is not None else "N/A"]
+                                          for a in data["score"]["areas"]])
+        if data["score"]["gate_reasons"]:
+            doc.add_heading("게이트 판정 사유", level=1)
+            for r in data["score"]["gate_reasons"]:
+                doc.add_paragraph(f"[{r['level']}] {r['message']}", style="List Bullet")
+    for key, title, cols in TABLES:
+        rows = data.get(key)
+        if rows is None:
+            continue
+        doc.add_heading(f"{title} ({len(rows)}건)", level=1)
+        if not rows:
+            doc.add_paragraph("해당 데이터 없음")
+            continue
+        shown = rows[:300]
+        add_table(cols, [["N/A" if (r.get(c) is None and c in ("value", "score")) else r.get(c) for c in cols] for r in shown])
+        if len(rows) > len(shown):
+            doc.add_paragraph(f"... 외 {len(rows) - len(shown)}건은 XLSX/JSON 보고서를 참고하세요.")
+    doc.add_heading("제한사항", level=1)
+    for line in data["limitations"]:
+        doc.add_paragraph(line, style="List Bullet")
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue(), "docx"

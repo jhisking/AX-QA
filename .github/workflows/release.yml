@@ -47,8 +47,10 @@ jobs:
           python-version: "3.12"
       - name: Test
         run: |
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt -r requirements-ldap.txt pytest
           python -m pytest -q
+      - name: SBOM (CycloneDX)
+        run: python tools/gen_sbom.py -r requirements.txt -r requirements-ldap.txt -o dist/axqa-sbom.cdx.json
       - name: Build offline bundles (Linux / Windows)
         run: deploy/scripts/build_offline_bundle.sh all
       - name: Verify Linux bundle installs offline
@@ -56,7 +58,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verify" && cd "$RUNNER_TEMP/verify"
           python -m zipfile -e "$GITHUB_WORKSPACE/dist/axqa-offline-$VERSION-linux.zip" .
           cd "axqa-offline-$VERSION-linux"
-          python -m venv .venv && .venv/bin/pip install --no-index --find-links wheels -r requirements.txt
+          python -m venv .venv && .venv/bin/pip install --no-index --find-links wheels -r requirements.txt -r requirements-ldap.txt
           AXQA_DATA_DIR="$RUNNER_TEMP/verify-data" .venv/bin/python -m axqa init
       - uses: docker/login-action@v3
         with:
@@ -79,6 +81,7 @@ jobs:
           name: AX-QA Platform v${{ env.VERSION }}
           body_path: docs/RELEASE_NOTES.md
           files: |
+            dist/axqa-sbom.cdx.json
             dist/*.zip
             dist/*.zip.sha256
             dist/*.tar.gz

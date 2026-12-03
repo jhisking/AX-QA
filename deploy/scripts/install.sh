@@ -12,12 +12,12 @@ PY="${PYTHON:-python3}"
 "$PY" -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10 이상이 필요합니다"'
 echo "[1/5] 파일 복사 → $APP_DIR"
 mkdir -p "$APP_DIR" "$DATA_DIR"
-cp -r "$HERE/axqa" "$HERE/requirements.txt" "$APP_DIR/"
+cp -r "$HERE/axqa" "$HERE/requirements.txt" "$HERE/requirements-ldap.txt" "$APP_DIR/"
 [ -f "$HERE/VERSION" ] && cp "$HERE/VERSION" "$APP_DIR/"
 
 echo "[2/5] 가상환경·의존성 설치(오프라인)"
 "$PY" -m venv "$APP_DIR/.venv"
-"$APP_DIR/.venv/bin/pip" install --no-index --find-links "$HERE/wheels" -r "$APP_DIR/requirements.txt"
+"$APP_DIR/.venv/bin/pip" install --no-index --find-links "$HERE/wheels" -r "$APP_DIR/requirements.txt" -r "$APP_DIR/requirements-ldap.txt"
 
 echo "[3/5] 서비스 계정·권한"
 id -u "$SVC_USER" >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"

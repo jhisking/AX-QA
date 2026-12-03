@@ -17,9 +17,10 @@ build() {
   rm -rf "$out" && mkdir -p "$out/wheels"
   for v in $PYVERS; do
     pip download --quiet --only-binary=:all: "${plats[@]/#/--platform=}" --python-version "$v" \
-      --implementation cp -d "$out/wheels" -r requirements.txt
+      --implementation cp -d "$out/wheels" -r requirements.txt -r requirements-ldap.txt
   done
-  cp -r axqa requirements.txt README.md LICENSE "$out/"
+  cp -r axqa requirements.txt requirements-ldap.txt README.md LICENSE "$out/"
+  [ -f dist/axqa-sbom.cdx.json ] && cp dist/axqa-sbom.cdx.json "$out/"
   mkdir -p "$out/deploy" && cp -r deploy/systemd "$out/deploy/"
   cp -r docs/operations "$out/docs-operations"
   if [ "$os" = linux ]; then cp deploy/scripts/install.sh "$out/"; chmod +x "$out/install.sh"; else cp deploy/scripts/install.ps1 "$out/"; fi

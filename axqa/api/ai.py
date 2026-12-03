@@ -351,6 +351,40 @@ def copilot_report():
     return jsonify(copilot.report_draft(_settings(), project, score, current_user()["id"])), 201
 
 
+@bp.post("/copilot/test-data")
+def copilot_test_data():
+    b = Body()
+    cid = b.int("test_case_id", required=True)
+    b.check()
+    row = db.one("SELECT c.*, s.project_id FROM test_cases c JOIN test_suites s ON s.id = c.suite_id WHERE c.id = ? "
+                 "AND c.deleted_at IS NULL", [cid])
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "테스트 케이스를 찾을 수 없습니다.")
+    project = _project_for(row["project_id"])
+    return jsonify(copilot.test_data_candidates(_settings(), project, row, current_user()["id"])), 201
+
+
+@bp.post("/copilot/metric-change")
+def copilot_metric_change():
+    b = Body()
+    pid = b.int("project_id", required=True)
+    b.check()
+    project = _project_for(pid)
+    return jsonify(copilot.metric_change_explanation(_settings(), project, current_user()["id"])), 201
+
+
+@bp.post("/copilot/risk-review")
+def copilot_risk_review():
+    b = Body()
+    pid = b.int("project_id", required=True)
+    b.check()
+    project = _project_for(pid)
+    policy = policies.active_policy(pid)
+    if not policy:
+        raise ApiError(400, "NO_POLICY", "활성 품질 정책이 없습니다.")
+    return jsonify(copilot.risk_review(_settings(), project, scoring.calculate(policy, pid), current_user()["id"])), 201
+
+
 @bp.get("/projects/<int:pid>/similar-defects")
 def similar(pid: int):
     require_project(pid)
