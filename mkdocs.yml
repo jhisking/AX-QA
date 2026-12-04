@@ -17,7 +17,8 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
   - 홈: index.md
-  - 사용자 매뉴얼: user-guide.md
+  - 설치 및 사용자 매뉴얼(v0.4.0): manual/installation-user-manual.md
+  - 사용자 매뉴얼(요약): user-guide.md
   - 테스트 설계(체크리스트 생성 규칙): design/test-design.md
   - 개발환경 스펙: development/dev-environment.md
   - 운영:

@@ -10,6 +10,9 @@
 - 기준 명세: [`docs/AX-QA-PLATFORM-SPEC.md`](docs/AX-QA-PLATFORM-SPEC.md) · 참고 자료: [`docs/reference/AX-QA-solutions-top3.md`](docs/reference/AX-QA-solutions-top3.md) · 요구사항 추적표: [`docs/requirements/traceability.md`](docs/requirements/traceability.md)
 - 개발환경: [`docs/development/dev-environment.md`](docs/development/dev-environment.md) · 문서 사이트: https://jhisking.github.io/AX-QA/
 
+
+> **설치 및 사용자 매뉴얼(v0.4.0)**: [Markdown](docs/manual/installation-user-manual.md) · [Word](docs/manual/AX-QA-installation-user-manual-v0.4.0.docx) · [PDF](docs/manual/AX-QA-installation-user-manual-v0.4.0.pdf)
+
 ## 주요 기능
 
 | 영역 | 기능 |
